@@ -1261,7 +1261,7 @@ namespace NeonRunner.Editor
 
         // ------------------------------------------------------------------ particles
 
-        private static ParticleSystem CreateParticleFx(string name, Transform parent, Vector3 localPos, Color32 color,
+        private static ParticleSystem CreateParticleFx(string name, Transform parent, Vector3 localPos, Color color,
             int burstCount, float lifetime, float speed, float size, Texture2D texture, bool coinSparkle)
         {
             GameObject go = new GameObject(name);
