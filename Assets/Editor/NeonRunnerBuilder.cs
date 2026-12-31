@@ -1052,10 +1052,10 @@ namespace NeonRunner.Editor
                 GameObject kikiModel = (GameObject)PrefabUtility.InstantiatePrefab(kiki.prefab, pivot);
                 kikiModel.name = "KikiModel";
                 kikiModel.transform.localPosition = Vector3.zero;
-                // Keep the imported upright rotation (it carries the FBX axis correction) and yaw 180° around Y so
-                // Kiki faces +Z: the title/game-over front camera at +Z sees her face, the chase camera sees her back.
+                // The pack's model already faces +Z (front +Z): the title/game-over front camera at +Z sees her face,
+                // and the chase camera behind (-Z) sees her back with the mint backpack. Keep the imported upright rotation.
                 Quaternion importedRotation = kikiModel.transform.localRotation;
-                kikiModel.transform.localRotation = Quaternion.Euler(0f, 180f, 0f) * importedRotation;
+                kikiModel.transform.localRotation = importedRotation;
                 kikiModel.transform.localScale = Vector3.one;
 
                 // Fit to target height and sit feet on the road.
@@ -1579,8 +1579,8 @@ namespace NeonRunner.Editor
 
             GameObject pack = new GameObject("MintBackpack");
             pack.transform.SetParent(socket, false);
-            pack.transform.position = socket.position + new Vector3(0f, 0.02f, -0.14f);
-            // World-aligned upright pack facing -Z (flap/pocket outward behind Kiki's back).
+            // Kiki faces +Z, so her back is -Z: pull the pack behind socket_back.
+            pack.transform.position = socket.position + new Vector3(0f, 0.02f, -0.16f);
             pack.transform.rotation = Quaternion.identity;
             pack.transform.localScale = Vector3.one * (1f / worldScale);
             Debug.Log("[NeonRunnerBuilder] Backpack socket=" + socket.name + " socketPos=" + socket.position.ToString("F2")
@@ -1700,10 +1700,10 @@ namespace NeonRunner.Editor
             ParticleSystem.MainModule main = ps.main;
             main.playOnAwake = false;
             main.loop = true;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(0.35f, 0.62f);
-            main.startSpeed = new ParticleSystem.MinMaxCurve(1.1f, 2.0f);
-            main.startSize = new ParticleSystem.MinMaxCurve(0.14f, 0.28f);
-            main.startColor = new Color(1f, 0.95f, 0.97f, 0.55f);
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.40f, 0.72f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(1.2f, 2.2f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.18f, 0.34f);
+            main.startColor = new Color(1f, 0.80f, 0.87f, 0.85f); // pink-tinted so the dust reads against the pale road
             main.maxParticles = 90;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.gravityModifier = -0.02f;
@@ -1722,8 +1722,8 @@ namespace NeonRunner.Editor
             colorOverLifetime.enabled = true;
             Gradient gradient = new Gradient();
             gradient.SetKeys(
-                new[] { new GradientColorKey(new Color(1f, 0.96f, 0.98f), 0f), new GradientColorKey(new Color(1f, 0.92f, 0.96f), 1f) },
-                new[] { new GradientAlphaKey(0.65f, 0f), new GradientAlphaKey(0f, 1f) });
+                new[] { new GradientColorKey(new Color(1f, 0.82f, 0.88f), 0f), new GradientColorKey(new Color(1f, 0.86f, 0.92f), 1f) },
+                new[] { new GradientAlphaKey(0.85f, 0f), new GradientAlphaKey(0f, 1f) });
             colorOverLifetime.color = gradient;
 
             ParticleSystemRenderer renderer = go.GetComponent<ParticleSystemRenderer>();
