@@ -966,12 +966,21 @@ namespace NeonRunner.Editor
                 GameObject kikiModel = (GameObject)PrefabUtility.InstantiatePrefab(kiki.prefab, pivot);
                 kikiModel.name = "KikiModel";
                 kikiModel.transform.localPosition = Vector3.zero;
-                kikiModel.transform.localRotation = Quaternion.identity;
+                // The free pack's FBX faces -Z after Unity import; yaw 180 so Kiki faces +Z (front camera at +Z sees her face,
+                // chase camera behind sees her back + backpack).
+                kikiModel.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
                 kikiModel.transform.localScale = Vector3.one;
 
                 // Fit to target height and sit feet on the road.
+                // NOTE: the FBX's root node carries the pack's cm/100 scale, which we overwrite here, so the
+                // imported prefab can be millimetres tall (~0.005 m). Never clamp the measured height upward.
                 Bounds bounds = CalculateBounds(kikiModel);
-                float scale = KikiTargetHeight / Mathf.Max(0.05f, bounds.size.y);
+                Debug.Log("[NeonRunnerBuilder] Kiki raw bounds=" + bounds.size.ToString("F4") + " center=" + bounds.center.ToString("F3"));
+                float scale = KikiTargetHeight / Mathf.Max(0.00001f, bounds.size.y);
+                if (float.IsNaN(scale) || float.IsInfinity(scale) || scale <= 0f || scale > 100000f)
+                {
+                    scale = 1f;
+                }
                 kikiModel.transform.localScale = Vector3.one * scale;
                 bounds = CalculateBounds(kikiModel);
                 kikiModel.transform.position += new Vector3(-bounds.center.x, -bounds.min.y, -bounds.center.z);
@@ -1484,7 +1493,8 @@ namespace NeonRunner.Editor
             GameObject pack = new GameObject("MintBackpack");
             pack.transform.SetParent(socket, false);
             pack.transform.position = socket.position + new Vector3(0f, 0.02f, -0.14f);
-            pack.transform.rotation = kikiModel.transform.rotation;
+            // Kiki's model root is yawed 180 to face +Z; turn the pack the same 180 so its flap/pocket face outward (-Z).
+            pack.transform.rotation = kikiModel.transform.rotation * Quaternion.Euler(0f, 180f, 0f);
             pack.transform.localScale = Vector3.one * (1f / worldScale);
 
             AddBox(pack.transform, "Body", Vector3.zero, new Vector3(0.50f, 0.50f, 0.24f), mint, false);
