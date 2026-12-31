@@ -92,6 +92,7 @@ namespace NeonRunner.Editor
         private sealed class UiRefs
         {
             public Canvas canvas;
+            public GameObject hudScores;
             public Text scoreText;
             public Text bestScoreText;
             public Text coinText;
@@ -489,6 +490,8 @@ namespace NeonRunner.Editor
             material.SetColor("_BaseColor", texture != null ? Color.white : tint);
             material.SetFloat("_Smoothness", 0.16f);
             material.SetFloat("_Metallic", 0f);
+            // Double-sided: the free pack's FBX export has some parts with inverted winding, which back-face culling hides.
+            material.SetFloat("_Cull", 0f);
             EditorUtility.SetDirty(material);
             return material;
         }
@@ -735,10 +738,20 @@ namespace NeonRunner.Editor
             Light directional = lightGo.AddComponent<Light>();
             directional.type = LightType.Directional;
             directional.color = new Color(1f, 0.96f, 0.93f, 1f);
-            directional.intensity = 1.25f;
+            directional.intensity = 1.15f;
             directional.shadows = LightShadows.Soft;
             directional.shadowStrength = 0.68f;
             lightGo.transform.rotation = Quaternion.Euler(48f, -32f, 0f);
+
+            // Soft fill light from the front (+Z) so Kiki's face / title & game-over front views are
+            // nicely lit and the back side of the world is never pitch black.
+            GameObject fillGo = new GameObject("Fill Light");
+            Light fill = fillGo.AddComponent<Light>();
+            fill.type = LightType.Directional;
+            fill.color = new Color(1f, 0.90f, 0.95f, 1f);
+            fill.intensity = 0.78f;
+            fill.shadows = LightShadows.None;
+            fillGo.transform.rotation = Quaternion.Euler(26f, 155f, 0f);
 
             // ---- procedural textures & materials
             Texture2D skyTex = PastelArt.SaveWorldTexture(PastelArt.CreateSkyGradient(), TexturesFolder + "/SkyGradient.png", false);
@@ -966,6 +979,9 @@ namespace NeonRunner.Editor
                 EnsureKikiMaterials(kikiModel);
                 AttachBackpack(kikiModel);
 
+                Debug.Log("[NeonRunnerBuilder] Kiki fit: bounds=" + bounds.size.ToString("F2") + " scale=" + scale.ToString("F3")
+                    + " rootPos=" + kikiModel.transform.position.ToString("F2") + " renderers=" + kikiModel.GetComponentsInChildren<Renderer>(true).Length);
+
                 animator = kikiModel.GetComponent<Animator>();
                 if (animator == null)
                 {
@@ -1104,6 +1120,7 @@ namespace NeonRunner.Editor
             SetObject(gmSo, "scoreText", ui.scoreText);
             SetObject(gmSo, "bestScoreText", ui.bestScoreText);
             SetObject(gmSo, "coinText", ui.coinText);
+            SetObject(gmSo, "hudScores", ui.hudScores);
             SerializedProperty heartsProp = gmSo.FindProperty("heartIcons");
             if (heartsProp != null)
             {
@@ -1419,14 +1436,26 @@ namespace NeonRunner.Editor
             for (int r = 0; r < renderers.Length; r++)
             {
                 Material[] materials = renderers[r].sharedMaterials;
+                MeshFilter meshFilter = renderers[r].GetComponent<MeshFilter>();
+                SkinnedMeshRenderer skinned = renderers[r] as SkinnedMeshRenderer;
+                int verts = meshFilter != null && meshFilter.sharedMesh != null ? meshFilter.sharedMesh.vertexCount
+                    : (skinned != null && skinned.sharedMesh != null ? skinned.sharedMesh.vertexCount : -1);
+                Debug.Log("[NeonRunnerBuilder] Kiki renderer " + renderers[r].name + " type=" + renderers[r].GetType().Name
+                    + " enabled=" + renderers[r].enabled + " bounds=" + renderers[r].bounds.size.ToString("F2")
+                    + " localScale=" + renderers[r].transform.lossyScale.ToString("F2") + " verts=" + verts + " mats=" + materials.Length);
                 for (int m = 0; m < materials.Length; m++)
                 {
+                    if (materials[m] != null)
+                    {
+                        Debug.Log("[NeonRunnerBuilder]   mat " + materials[m].name + " shader=" + (materials[m].shader != null ? materials[m].shader.name : "null"));
+                    }
                     materials[m] = ConvertKikiMaterial(materials[m]);
                 }
                 renderers[r].sharedMaterials = materials;
                 // Real-time shadows: Kiki casts a crisp shadow onto the pastel road (seq 618).
                 renderers[r].shadowCastingMode = ShadowCastingMode.On;
                 renderers[r].receiveShadows = true;
+                renderers[r].enabled = true;
             }
         }
 
@@ -1536,15 +1565,29 @@ namespace NeonRunner.Editor
                 {
                     mat.shader = shader;
                 }
-                mat.SetColor("_BaseColor", Color.white);
-                if (texture != null)
-                {
-                    mat.SetTexture("_BaseMap", texture);
-                }
-                EditorUtility.SetDirty(mat);
+                ConfigureParticleMaterial(mat, texture);
                 renderer.sharedMaterial = mat;
             }
             return ps;
+        }
+
+        /// <summary>Turns the URP particle material transparent (alpha blended, ZWrite off) so sparkles/dust are soft, not opaque squares.</summary>
+        private static void ConfigureParticleMaterial(Material mat, Texture2D texture)
+        {
+            mat.SetColor("_BaseColor", Color.white);
+            if (texture != null)
+            {
+                mat.SetTexture("_BaseMap", texture);
+            }
+            mat.SetFloat("_Surface", 1f);
+            mat.SetFloat("_Blend", 0f);
+            mat.SetOverrideTag("RenderType", "Transparent");
+            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            mat.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
+            mat.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
+            mat.SetInt("_ZWrite", 0);
+            mat.renderQueue = (int)RenderQueue.Transparent;
+            EditorUtility.SetDirty(mat);
         }
 
         /// <summary>Running dust puffs kicked up under Kiki's feet (seq 618). Loop + rate controlled by PlayerController.</summary>
@@ -1599,12 +1642,7 @@ namespace NeonRunner.Editor
                 {
                     mat.shader = shader;
                 }
-                mat.SetColor("_BaseColor", Color.white);
-                if (sparkleTex != null)
-                {
-                    mat.SetTexture("_BaseMap", sparkleTex);
-                }
-                EditorUtility.SetDirty(mat);
+                ConfigureParticleMaterial(mat, sparkleTex);
                 renderer.sharedMaterial = mat;
             }
             return ps;
@@ -1737,11 +1775,13 @@ namespace NeonRunner.Editor
                 ui.heartIcons[i] = heart;
             }
 
-            // Top-center: "점수" label + huge score number + best ribbon
-            RectTransform scoreLabelRt = CreateUiRect("ScoreLabel", hud, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -18f), new Vector2(360f, 64f));
+            // Top-center: "점수" label + huge score number + best ribbon (hidden on GameOver to keep Kiki's face clear)
+            RectTransform hudScores = CreateUiRect("HUDScores", hud, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            ui.hudScores = hudScores.gameObject;
+            RectTransform scoreLabelRt = CreateUiRect("ScoreLabel", hudScores, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -18f), new Vector2(360f, 64f));
             CreateText(scoreLabelRt, "점수", font, 58, TextAnchor.MiddleCenter, white, true, true);
 
-            RectTransform scoreRt = CreateUiRect("ScoreText", hud, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -78f), new Vector2(1040f, 300f));
+            RectTransform scoreRt = CreateUiRect("ScoreText", hudScores, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -78f), new Vector2(1040f, 300f));
             ui.scoreText = CreateText(scoreRt, "0", font, 300, TextAnchor.MiddleCenter, white, true, true);
             ui.scoreText.resizeTextForBestFit = true;
             ui.scoreText.resizeTextMinSize = 120;
@@ -1750,7 +1790,7 @@ namespace NeonRunner.Editor
             scoreOutline.effectColor = new Color(0.95f, 0.42f, 0.62f, 0.85f);
             scoreOutline.effectDistance = new Vector2(4f, -4f);
 
-            RectTransform ribbonRt = CreateUiRect("BestRibbon", hud, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -392f), new Vector2(420f, 84f));
+            RectTransform ribbonRt = CreateUiRect("BestRibbon", hudScores, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -392f), new Vector2(420f, 84f));
             Image ribbon = ribbonRt.gameObject.AddComponent<Image>();
             ribbon.sprite = ribbonSprite;
             ribbon.type = Image.Type.Sliced;
@@ -1977,6 +2017,11 @@ namespace NeonRunner.Editor
                 RenderTexture previousActive = RenderTexture.active;
                 refs.cam.targetTexture = rt;
 
+                // Warm-up render: the very first URP render in batch/edit mode can come out dark while
+                // shader variants and the ambient probe are still compiling. Discard this frame.
+                refs.cam.Render();
+                refs.cam.Render();
+
                 List<GameObject> tempObjects = new List<GameObject>();
                 GameObject cratePrefab = AssetDatabase.LoadAssetAtPath<GameObject>(PrefabsFolder + "/ObstacleCrate.prefab");
                 GameObject conePrefab = AssetDatabase.LoadAssetAtPath<GameObject>(PrefabsFolder + "/ObstacleCone.prefab");
@@ -2001,6 +2046,16 @@ namespace NeonRunner.Editor
                 refs.gameManager.EditorCaptureSetState(GameState.Playing, 3, 7, 1280);
                 refs.cameraController.EditorCapturePose(GameState.Playing, 1f, 0f, 0.65f);
                 SampleClip(refs, refs.runClip, 0.23f);
+                if (refs.kikiRoot != null)
+                {
+                    Renderer[] kikiRenderers = refs.kikiRoot.GetComponentsInChildren<Renderer>(true);
+                    for (int r = 0; r < kikiRenderers.Length; r++)
+                    {
+                        Debug.Log("[NeonRunnerBuilder] Capture Kiki renderer " + kikiRenderers[r].name + " active=" + kikiRenderers[r].gameObject.activeInHierarchy
+                            + " enabled=" + kikiRenderers[r].enabled + " pos=" + kikiRenderers[r].bounds.center.ToString("F2")
+                            + " size=" + kikiRenderers[r].bounds.size.ToString("F2"));
+                    }
+                }
                 tempObjects.Add(InstantiatePreview(cratePrefab, TrackCurve.ToWorld(-LaneWidth, 0f, 8.5f)));
                 tempObjects.Add(InstantiatePreview(conePrefab, TrackCurve.ToWorld(LaneWidth, 0f, 9.8f)));
                 tempObjects.Add(InstantiatePreview(coinPrefab, TrackCurve.ToWorld(0f, 0.95f, 5.2f)));
@@ -2033,6 +2088,16 @@ namespace NeonRunner.Editor
                     refs.crashEffect.Simulate(0.10f, true, true);
                 }
                 RenderToPng(refs.cam, rt, width, height, Path.Combine(dir, "03_collision.png"));
+
+                // Remove the temp obstacle/coins so the GameOver front close-up of Kiki is unobstructed.
+                for (int i = 0; i < tempObjects.Count; i++)
+                {
+                    if (tempObjects[i] != null)
+                    {
+                        UnityEngine.Object.DestroyImmediate(tempObjects[i]);
+                    }
+                }
+                tempObjects.Clear();
 
                 // 4) GameOver: camera orbited back to the front showing Kiki's face (@pain) + GameOver UI.
                 refs.gameManager.EditorCaptureSetState(GameState.GameOver, 2, 7, 1280);

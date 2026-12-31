@@ -44,6 +44,7 @@ public class GameManager : MonoBehaviour
     [SerializeField] private Text scoreText;
     [SerializeField] private Text bestScoreText;
     [SerializeField] private Text coinText;
+    [SerializeField] private GameObject hudScores;
     [SerializeField] private Image[] heartIcons;
     [SerializeField] private GameObject readyPanel;
     [SerializeField] private GameObject gameOverPanel;
@@ -369,6 +370,11 @@ public class GameManager : MonoBehaviour
         if (pauseButton != null)
         {
             pauseButton.gameObject.SetActive(CurrentState == GameState.Playing || CurrentState == GameState.Paused);
+        }
+        if (hudScores != null)
+        {
+            // Hide the big top-centre score on GameOver so Kiki's face / game-over panel stay clean.
+            hudScores.SetActive(CurrentState != GameState.GameOver);
         }
         if (finalScoreText != null)
         {
