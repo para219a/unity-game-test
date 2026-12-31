@@ -72,3 +72,11 @@ crashlytics-build.properties
 .idea/
 .DS_Store
 Thumbs.db
+
+# Kiki The Rabbit raw assets (fetched at build time; license forbids raw redistribution)
+/Assets/Models/Kiki/*.fbx
+/Assets/Models/Kiki/SOURCE.txt
+/Assets/Models/Kiki/kiki-the-rabbit*.meta
+/Assets/Models/Kiki/SOURCE.txt.meta
+/.cache/
+/android/

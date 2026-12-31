@@ -1,40 +1,60 @@
 using System.Collections;
 using UnityEngine;
 
+/// <summary>
+/// Fixed-angle portrait runner camera. Follows the player slightly on X and adds a
+/// short screen-shake on collision. Camera rotation/orientation is explicitly portrait-upright.
+/// </summary>
 public class CameraController : MonoBehaviour
 {
     [Header("Follow")]
     [SerializeField] private Transform target;
-    [SerializeField] private Vector3 offset = new Vector3(0f, 5.5f, -9.5f);
+    [SerializeField] private Vector3 offset = new Vector3(0f, 2.8f, -7.5f);
+    [SerializeField] private float followXFactor = 0.42f;
     [SerializeField] private float followSmooth = 8f;
-    [SerializeField] private bool lockY = true;
-    [SerializeField] private bool lockZ = true;
 
     [Header("Game Over Shake")]
-    [SerializeField] private float shakeDuration = 0.28f;
-    [SerializeField] private float shakeMagnitude = 0.35f;
+    [SerializeField] private float shakeDuration = 0.30f;
+    [SerializeField] private float shakeMagnitude = 0.38f;
 
     private Coroutine shakeCoroutine;
     private Vector3 shakeOffset;
+    private Vector3 basePosition;
+
+    private void Awake()
+    {
+        ensureUpright();
+        basePosition = new Vector3(offset.x, offset.y, offset.z);
+        transform.position = basePosition;
+    }
+
+    private void ensureUpright()
+    {
+        // Explicitly keep the camera upright (never rolled 180 degrees).
+        transform.rotation = Quaternion.Euler(8f, 0f, 0f);
+        Camera cam = GetComponent<Camera>();
+        if (cam != null)
+        {
+            cam.orthographic = false;
+            cam.nearClipPlane = 0.1f;
+            cam.farClipPlane = 260f;
+            cam.allowHDR = false;
+            cam.allowMSAA = true;
+        }
+    }
 
     private void LateUpdate()
     {
-        if (target == null)
+        Vector3 desired = basePosition;
+        if (target != null)
         {
-            return;
+            desired.x = target.position.x * followXFactor;
         }
-
-        Vector3 desired = new Vector3(
-            target.position.x + offset.x,
-            lockY ? offset.y : target.position.y + offset.y,
-            lockZ ? offset.z : target.position.z + offset.z
-        );
 
         Vector3 smoothed = Vector3.Lerp(
             transform.position - shakeOffset,
             desired,
-            1f - Mathf.Exp(-followSmooth * Time.deltaTime)
-        );
+            1f - Mathf.Exp(-followSmooth * Time.deltaTime));
 
         transform.position = smoothed + shakeOffset;
     }
@@ -45,7 +65,6 @@ public class CameraController : MonoBehaviour
         {
             StopCoroutine(shakeCoroutine);
         }
-
         shakeCoroutine = StartCoroutine(ShakeRoutine());
     }
 

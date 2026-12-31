@@ -1,10 +1,14 @@
 using UnityEngine;
 
+/// <summary>
+/// Scrolls the road/curb UV offset with the current world speed so stripes move at the same speed as obstacles.
+/// The offset is wrapped to [0,1) every frame (review #7).
+/// </summary>
 [RequireComponent(typeof(Renderer))]
 public class RoadScroller : MonoBehaviour
 {
-    [SerializeField] private float baseScrollSpeed = 2.0f;
-    [SerializeField] private bool scaleWithDifficulty = true;
+    [SerializeField] private float worldLengthPerTile = 8f;
+    [SerializeField] private float fallbackSpeed = 4f;
     [SerializeField] private string baseMapProperty = "_BaseMap";
     [SerializeField] private string fallbackMapProperty = "_MainTex";
 
@@ -40,16 +44,28 @@ public class RoadScroller : MonoBehaviour
             return;
         }
 
-        if (GameManager.Instance != null && GameManager.Instance.CurrentState != GameState.Playing)
+        GameManager gm = GameManager.Instance;
+        if (gm == null)
         {
             return;
         }
 
-        float difficulty = (scaleWithDifficulty && GameManager.Instance != null)
-            ? GameManager.Instance.DifficultyMultiplier
-            : 1f;
+        if (gm.CurrentState != GameState.Playing && gm.CurrentState != GameState.Ready)
+        {
+            return;
+        }
 
-        currentOffset.y -= baseScrollSpeed * difficulty * Time.deltaTime;
+        float speed = gm.CurrentState == GameState.Playing ? gm.CurrentSpeed : fallbackSpeed;
+        if (speed <= 0f)
+        {
+            return;
+        }
+
+        float delta = (speed / Mathf.Max(0.01f, worldLengthPerTile)) * Time.deltaTime;
+        currentOffset.y -= delta;
+        // Review #7: keep UV offsets wrapped to 0..1 instead of growing forever.
+        currentOffset.y = Mathf.Repeat(currentOffset.y, 1f);
+        currentOffset.x = Mathf.Repeat(currentOffset.x, 1f);
         targetMaterial.SetTextureOffset(texturePropertyId, currentOffset);
     }
 }
