@@ -79,9 +79,11 @@ namespace NeonRunner.Editor
             public Canvas canvas;
             public GameManager gameManager;
             public PlayerController player;
+            public CameraController cameraController;
             public Animator kikiAnimator;
             public Transform kikiRoot;
             public ParticleSystem crashEffect;
+            public ParticleSystem dustEffect;
             public AnimationClip idleClip;
             public AnimationClip runClip;
             public AnimationClip painClip;
@@ -141,14 +143,16 @@ namespace NeonRunner.Editor
 
                 EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
 
+                // Capture BEFORE BuildPlayer: in batch mode the scene objects can be released by the build, and the
+                // capture only mutates the in-memory scene (the scene file was already saved above).
+                TryCaptureScreenshots(refs);
+
                 bool built = BuildApk();
                 if (!built)
                 {
                     ExitOnlyInBatchMode(1);
                     return;
                 }
-
-                TryCaptureScreenshots(refs);
             }
             catch (Exception ex)
             {
@@ -172,6 +176,19 @@ namespace NeonRunner.Editor
             return string.IsNullOrEmpty(value) ? fallback : value.Trim();
         }
 
+        private static string GetCommandLineArg(string name)
+        {
+            string[] args = Environment.GetCommandLineArgs();
+            for (int i = 0; i < args.Length - 1; i++)
+            {
+                if (string.Equals(args[i], name, StringComparison.OrdinalIgnoreCase))
+                {
+                    return args[i + 1] == null ? "" : args[i + 1].Trim();
+                }
+            }
+            return "";
+        }
+
         // ------------------------------------------------------------------ player settings (review #1, #2 + orientation fix)
 
         private static void PrepareAndroidSettings()
@@ -188,10 +205,16 @@ namespace NeonRunner.Editor
             PlayerSettings.companyName = "JiniSoft";
             PlayerSettings.productName = "Kiki Runner";
 
-            // Review #1: version comes from the Git tag injected by build.yml (APP_VERSION / APP_VERSION_CODE).
-            string version = GetEnvOr("APP_VERSION", "1.1.0");
+            // Review #1: version comes from the Git tag -> build.yml -> game-ci `version`/`androidVersionCode` inputs
+            // (arriving as -buildVersion / -androidVersionCode command-line args), with env override for local builds.
+            string version = GetEnvOr("APP_VERSION", GetCommandLineArg("-buildVersion"));
+            if (string.IsNullOrEmpty(version))
+            {
+                version = "1.1.0";
+            }
+            string codeArg = GetEnvOr("APP_VERSION_CODE", GetCommandLineArg("-androidVersionCode"));
             int versionCode;
-            if (!int.TryParse(GetEnvOr("APP_VERSION_CODE", "2"), out versionCode) || versionCode < 1)
+            if (!int.TryParse(codeArg, out versionCode) || versionCode < 1)
             {
                 versionCode = 2;
             }
@@ -207,25 +230,41 @@ namespace NeonRunner.Editor
             PlayerSettings.allowedAutorotateToLandscapeLeft = false;
             PlayerSettings.allowedAutorotateToLandscapeRight = false;
 
-            // Review #2: fixed release keystore from GitHub Actions secrets (never committed).
-            string keystorePath = GetEnvOr("ANDROID_KEYSTORE_PATH", "");
-            string keystorePass = GetEnvOr("ANDROID_KEYSTORE_PASS", "");
-            string keyAlias = GetEnvOr("ANDROID_KEY_ALIAS", "neonrunner");
-            string keyPass = GetEnvOr("ANDROID_KEY_PASSWORD", "");
-            bool useCustomKeystore = !string.IsNullOrEmpty(keystorePath) && File.Exists(keystorePath)
-                && !string.IsNullOrEmpty(keystorePass) && !string.IsNullOrEmpty(keyAlias);
-            PlayerSettings.Android.useCustomKeystore = useCustomKeystore;
-            if (useCustomKeystore)
+            // Review #2: fixed release keystore from GitHub Actions secrets via game-ci inputs
+            // (passed as -androidKeystoreName/-androidKeystorePass/... CLI args and/or env vars; never committed).
+            string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+            string keystorePath = GetEnvOr("ANDROID_KEYSTORE_PATH", GetEnvOr("ANDROID_KEYSTORE_NAME", ""));
+            if (!string.IsNullOrEmpty(keystorePath) && !Path.IsPathRooted(keystorePath))
             {
+                string relative = Path.Combine(projectRoot, keystorePath);
+                if (File.Exists(relative))
+                {
+                    keystorePath = relative;
+                }
+            }
+            string keystorePass = GetEnvOr("ANDROID_KEYSTORE_PASS", "");
+            string keyAlias = GetEnvOr("ANDROID_KEY_ALIAS", GetEnvOr("ANDROID_KEYALIAS_NAME", "neonrunner"));
+            string keyPass = GetEnvOr("ANDROID_KEY_PASSWORD", GetEnvOr("ANDROID_KEYALIAS_PASS", ""));
+            bool hasEnvKeystore = !string.IsNullOrEmpty(keystorePath) && File.Exists(keystorePath)
+                && !string.IsNullOrEmpty(keystorePass) && !string.IsNullOrEmpty(keyAlias);
+            if (hasEnvKeystore)
+            {
+                PlayerSettings.Android.useCustomKeystore = true;
                 PlayerSettings.Android.keystoreName = keystorePath;
                 PlayerSettings.Android.keystorePass = keystorePass;
                 PlayerSettings.Android.keyaliasName = keyAlias;
                 PlayerSettings.Android.keyaliasPass = string.IsNullOrEmpty(keyPass) ? keystorePass : keyPass;
                 Debug.Log("[NeonRunnerBuilder] Release keystore: " + Path.GetFileName(keystorePath) + " (alias=" + keyAlias + ")");
             }
+            else if (PlayerSettings.Android.useCustomKeystore && !string.IsNullOrEmpty(PlayerSettings.Android.keystoreName))
+            {
+                // Already configured by Unity from -androidKeystoreName/... command-line arguments.
+                Debug.Log("[NeonRunnerBuilder] Release keystore preconfigured: " + PlayerSettings.Android.keystoreName);
+            }
             else
             {
-                Debug.LogWarning("[NeonRunnerBuilder] ANDROID_KEYSTORE_PATH not set; falling back to debug signing.");
+                PlayerSettings.Android.useCustomKeystore = false;
+                Debug.LogWarning("[NeonRunnerBuilder] No release keystore provided; falling back to debug signing.");
             }
         }
 
@@ -261,6 +300,11 @@ namespace NeonRunner.Editor
 
             GraphicsSettings.defaultRenderPipeline = urpAsset;
             QualitySettings.renderPipeline = urpAsset;
+            // Real-time shadows (dev-main seq: 618): soft main-light shadow map covering Kiki + obstacles + trees.
+            urpAsset.shadowDistance = 62f;
+            urpAsset.shadowCascadeCount = 2;
+            urpAsset.mainLightShadowmapResolution = 2048;
+            EditorUtility.SetDirty(urpAsset);
             AssetDatabase.SaveAssets();
         }
 
@@ -543,8 +587,8 @@ namespace NeonRunner.Editor
                 if (scenery)
                 {
                     renderer.shadowCastingMode = ShadowCastingMode.Off;
-                    renderer.receiveShadows = false;
                 }
+                renderer.receiveShadows = true;
             }
             return go;
         }
@@ -692,8 +736,9 @@ namespace NeonRunner.Editor
             directional.type = LightType.Directional;
             directional.color = new Color(1f, 0.96f, 0.93f, 1f);
             directional.intensity = 1.25f;
-            directional.shadows = LightShadows.None;
-            lightGo.transform.rotation = Quaternion.Euler(50f, -28f, 0f);
+            directional.shadows = LightShadows.Soft;
+            directional.shadowStrength = 0.68f;
+            lightGo.transform.rotation = Quaternion.Euler(48f, -32f, 0f);
 
             // ---- procedural textures & materials
             Texture2D skyTex = PastelArt.SaveWorldTexture(PastelArt.CreateSkyGradient(), TexturesFolder + "/SkyGradient.png", false);
@@ -711,8 +756,9 @@ namespace NeonRunner.Editor
             Sprite playSprite = PastelArt.SaveSprite(PastelArt.CreatePlayTriangle(), TexturesFolder + "/PlayTriangle.png", Vector4.zero);
 
             Material matSky = CreateUnlit("SkyGradient", Color.white, skyTex);
-            Material matRoad = CreateLit("Road", Color.white, roadTex, new Vector2(1f, RoadLength / RoadTileMeters), 0.15f, 0f, 0f);
-            Material matCurb = CreateLit("Curb", Color.white, curbTex, new Vector2(1f, RoadLength / CurbTileMeters), 0.15f, 0f, 0f);
+            // UVs on the curved road/curb meshes already encode metres/tile, so tiling stays (1,1).
+            Material matRoad = CreateLit("Road", Color.white, roadTex, Vector2.one, 0.15f, 0f, 0f);
+            Material matCurb = CreateLit("Curb", Color.white, curbTex, Vector2.one, 0.15f, 0f, 0f);
             Material matCrate = CreateLit("Crate", Color.white, crateTex, Vector2.one, 0.12f, 0f, 0f);
             Material matBarricade = CreateLit("Barricade", Color.white, barricadeTex, Vector2.one, 0.12f, 0f, 0f);
 
@@ -720,7 +766,7 @@ namespace NeonRunner.Editor
             Material matSun = CreateUnlit("Sun", new Color32(255, 244, 190, 255));
             Material matHillA = CreateUnlit("HillA", new Color32(150, 226, 165, 255));
             Material matHillB = CreateUnlit("HillB", new Color32(172, 236, 178, 255));
-            Material matGrass = CreateUnlit("Grass", new Color32(160, 229, 164, 255));
+            Material matGrass = CreateLit("Grass", new Color32(160, 229, 164, 255), null, null, 0.05f);
             Material matTrunk = CreateLit("TreeTrunk", new Color32(155, 107, 75, 255), null, null, 0.1f);
             Material matBlossomA = CreateLit("BlossomPink", new Color32(255, 183, 213, 255), null, null, 0.12f);
             Material matBlossomB = CreateLit("BlossomPinkLight", new Color32(255, 205, 226, 255), null, null, 0.12f);
@@ -758,8 +804,22 @@ namespace NeonRunner.Editor
 
             AddSphere(null, "Sun", new Vector3(-50f, 54f, 188f), new Vector3(15f, 15f, 15f), matSun);
 
-            CreateRainbow();
+            // Front rainbow (visible while running) + a smaller back rainbow for the title front view.
+            CreateRainbow("RainbowFront", 192f, -12f, 47f, 1.35f);
+            CreateRainbow("RainbowBack", -96f, 0f, 27f, 1.0f);
 
+            // Second sky backdrop behind Kiki (seen from the front title / game-over camera looking -Z).
+            GameObject backSky = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            backSky.name = "SkyBackdropBack";
+            UnityEngine.Object.DestroyImmediate(backSky.GetComponent<Collider>());
+            backSky.transform.position = new Vector3(0f, 30f, -112f);
+            backSky.transform.rotation = Quaternion.Euler(0f, 180f, 0f);
+            backSky.transform.localScale = new Vector3(300f, 140f, 1f);
+            backSky.GetComponent<Renderer>().sharedMaterial = matSky;
+            backSky.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
+            backSky.GetComponent<Renderer>().receiveShadows = false;
+
+            // Clouds (forward + title backdrop) — each one drifts slowly (CloudDrift).
             CreateCloud(new Vector3(-30f, 20f, 78f), 1.0f, matCloud);
             CreateCloud(new Vector3(22f, 23f, 86f), 1.1f, matCloud);
             CreateCloud(new Vector3(-8f, 29f, 120f), 1.45f, matCloud);
@@ -767,6 +827,9 @@ namespace NeonRunner.Editor
             CreateCloud(new Vector3(-38f, 33f, 155f), 1.7f, matCloud);
             CreateCloud(new Vector3(10f, 24f, 108f), 0.85f, matCloud);
             CreateCloud(new Vector3(38f, 17f, 72f), 0.75f, matCloud);
+            CreateCloud(new Vector3(-12f, 14f, -52f), 1.15f, matCloud);
+            CreateCloud(new Vector3(15f, 19f, -68f), 1.45f, matCloud);
+            CreateCloud(new Vector3(-24f, 24f, -84f), 1.6f, matCloud);
 
             CreateBalloon(new Vector3(-21f, 19f, 86f), matBalloonPink, 1.0f);
             CreateBalloon(new Vector3(23f, 23f, 102f), matBalloonMint, 1.1f);
@@ -777,40 +840,34 @@ namespace NeonRunner.Editor
             AddSphere(null, "HillRightFar", new Vector3(46f, -10f, 72f), new Vector3(66f, 28f, 48f), matHillB);
             AddSphere(null, "HillLeftBack", new Vector3(-58f, -8f, 125f), new Vector3(80f, 30f, 55f), matHillB);
             AddSphere(null, "HillRightBack", new Vector3(62f, -8f, 128f), new Vector3(86f, 32f, 58f), matHillA);
+            AddSphere(null, "HillTitleLeft", new Vector3(-32f, -8f, -62f), new Vector3(58f, 24f, 42f), matHillA);
+            AddSphere(null, "HillTitleRight", new Vector3(34f, -9f, -68f), new Vector3(62f, 26f, 44f), matHillB);
 
-            // grass strips flanking the road
-            AddBox(null, "GrassLeft", new Vector3(-19f, -0.55f, RoadCenterZ), new Vector3(29f, 0.6f, RoadLength), matGrass);
-            AddBox(null, "GrassRight", new Vector3(19f, -0.55f, RoadCenterZ), new Vector3(29f, 0.6f, RoadLength), matGrass);
+            // ---- curved 3D track (road + curbs + meadow ground) — see TrackCurve / CurvedGridMesh
+            float trackStartZ = -24f;
+            float trackEndZ = 228f;
+            const int trackSegments = 112;
 
-            // ---- road & curbs
-            GameObject roadGo = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            roadGo.name = "Road";
-            UnityEngine.Object.DestroyImmediate(roadGo.GetComponent<Collider>());
-            roadGo.transform.position = new Vector3(0f, -0.5f, RoadCenterZ);
-            roadGo.transform.localScale = new Vector3(RoadWidth, 1f, RoadLength);
-            roadGo.GetComponent<Renderer>().sharedMaterial = matRoad;
-            roadGo.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
-            RoadScroller roadScroller = roadGo.AddComponent<RoadScroller>();
-            SerializedObject roadSo = new SerializedObject(roadScroller);
-            SetFloat(roadSo, "worldLengthPerTile", RoadTileMeters);
-            roadSo.ApplyModifiedPropertiesWithoutUndo();
+            GameObject roadGo = CreateCurvedTrackObject("Road", CreateStripMeshAsset("RoadCurved",
+                new float[] { -RoadWidth * 0.5f, RoadWidth * 0.5f },
+                new float[] { 0f, 0f }, trackStartZ, trackEndZ, trackSegments, RoadTileMeters), matRoad);
+            AttachRoadScroller(roadGo, RoadTileMeters);
 
-            for (int side = -1; side <= 1; side += 2)
-            {
-                GameObject curb = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                curb.name = side < 0 ? "CurbLeft" : "CurbRight";
-                UnityEngine.Object.DestroyImmediate(curb.GetComponent<Collider>());
-                curb.transform.position = new Vector3(side * (RoadWidth * 0.5f + 0.25f), 0f, RoadCenterZ);
-                curb.transform.localScale = new Vector3(0.5f, 0.24f, RoadLength);
-                curb.GetComponent<Renderer>().sharedMaterial = matCurb;
-                curb.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
-                RoadScroller curbScroller = curb.AddComponent<RoadScroller>();
-                SerializedObject curbSo = new SerializedObject(curbScroller);
-                SetFloat(curbSo, "worldLengthPerTile", CurbTileMeters);
-                curbSo.ApplyModifiedPropertiesWithoutUndo();
-            }
+            GameObject groundGo = CreateCurvedTrackObject("Ground", CreateStripMeshAsset("GroundCurved",
+                new float[] { -48f, -RoadWidth * 0.5f, RoadWidth * 0.5f, 48f },
+                new float[] { -0.05f, -0.05f, -0.05f, -0.05f }, trackStartZ, trackEndZ, 84, 8f), matGrass);
 
-            // ---- castle, windmill, trees, fence, flowers
+            GameObject curbLeft = CreateCurvedTrackObject("CurbLeft", CreateStripMeshAsset("CurbLeftCurved",
+                new float[] { -RoadWidth * 0.5f - 0.5f, -RoadWidth * 0.5f - 0.5f, -RoadWidth * 0.5f, -RoadWidth * 0.5f },
+                new float[] { 0f, 0.09f, 0.09f, 0f }, trackStartZ, trackEndZ, trackSegments, CurbTileMeters), matCurb);
+            AttachRoadScroller(curbLeft, CurbTileMeters);
+
+            GameObject curbRight = CreateCurvedTrackObject("CurbRight", CreateStripMeshAsset("CurbRightCurved",
+                new float[] { RoadWidth * 0.5f, RoadWidth * 0.5f, RoadWidth * 0.5f + 0.5f, RoadWidth * 0.5f + 0.5f },
+                new float[] { 0f, 0.09f, 0.09f, 0f }, trackStartZ, trackEndZ, trackSegments, CurbTileMeters), matCurb);
+            AttachRoadScroller(curbRight, CurbTileMeters);
+
+            // ---- castle, windmill, trees, fence, flowers, bushes (all follow TrackCurve)
             CreateCastle(matCastleWall, matCastleRoof, matGate);
             CreateWindmill(new Vector3(-12.5f, 0f, 42f), matWindmillWall, matRoofPink, matFence, matCloud);
 
@@ -826,9 +883,16 @@ namespace NeonRunner.Editor
                 CreateBlossomTree(-10.6f, farTreeZ[i], 1.6f, matTrunk, matBlossomB, matBlossomA);
                 CreateBlossomTree(10.6f, farTreeZ[i] + 5f, 1.6f, matTrunk, matBlossomB, matBlossomA);
             }
+            // Title backdrop trees behind Kiki (-Z), seen from the front camera.
+            CreateBlossomTree(-6.9f, -7f, 1.45f, matTrunk, matBlossomA, matBlossomB);
+            CreateBlossomTree(6.9f, -10f, 1.4f, matTrunk, matBlossomA, matBlossomB);
+            CreateBlossomTree(-10.4f, -16f, 1.65f, matTrunk, matBlossomB, matBlossomA);
+            CreateBlossomTree(10.4f, -20f, 1.6f, matTrunk, matBlossomB, matBlossomA);
 
             CreateFence(-4.95f, 7f, 60f, matFence);
             CreateFence(4.95f, 7f, 60f, matFence);
+            CreateFence(-4.95f, -21f, -4f, matFence);
+            CreateFence(4.95f, -21f, -4f, matFence);
 
             Material[] flowerMats = new Material[] { matFlowerPink, matFlowerYellow, matFlowerWhite, matFlowerPurple };
             for (int i = 0; i < 16; i++)
@@ -836,6 +900,25 @@ namespace NeonRunner.Editor
                 float z = 9f + i * 3.3f;
                 CreateFlower(-5.35f - (i % 3) * 0.35f, z, flowerMats[i % flowerMats.Length], matStem, matFlowerYellow);
                 CreateFlower(5.35f + ((i + 1) % 3) * 0.35f, z + 1.4f, flowerMats[(i + 2) % flowerMats.Length], matStem, matFlowerYellow);
+            }
+            for (int i = 0; i < 8; i++)
+            {
+                float z = -19f + i * 2.6f;
+                CreateFlower(-5.35f, z, flowerMats[i % flowerMats.Length], matStem, matFlowerYellow);
+                CreateFlower(5.35f, z + 1.2f, flowerMats[(i + 1) % flowerMats.Length], matStem, matFlowerYellow);
+            }
+
+            // Near-road bushes rushing past for speed cues (seq 618).
+            for (int i = 0; i < 12; i++)
+            {
+                float z = 6f + i * 4.7f;
+                CreateBush(-6.25f - (i % 2) * 0.35f, z, 1.0f + (i % 3) * 0.12f, matHillA, matHillB);
+                CreateBush(6.25f + ((i + 1) % 2) * 0.35f, z + 2.1f, 1.0f + ((i + 1) % 3) * 0.1f, matHillB, matHillA);
+            }
+            for (int i = 0; i < 5; i++)
+            {
+                CreateBush(-6.2f, -18f + i * 3f, 0.95f, matHillA, matHillB);
+                CreateBush(6.2f, -16.5f + i * 3f, 0.95f, matHillB, matHillA);
             }
 
             // ---- camera
@@ -849,7 +932,7 @@ namespace NeonRunner.Editor
             cam.backgroundColor = SkyBlue;
             cam.fieldOfView = CameraFov;
             cam.nearClipPlane = 0.1f;
-            cam.farClipPlane = 260f;
+            cam.farClipPlane = 280f;
             cam.allowHDR = false;
             cam.allowMSAA = true;
             cameraGo.AddComponent<AudioListener>();
@@ -899,25 +982,44 @@ namespace NeonRunner.Editor
                 BuildPlaceholderRabbit(pivot);
             }
 
-            // crash particles + coin sparkles
+            // crash particles + coin sparkles + running dust puffs under Kiki's feet
             ParticleSystem crashFx = CreateParticleFx("CrashFX", playerGo.transform, new Vector3(0f, 0.8f, 0f),
-                new Color32(255, 150, 190, 255), 30, 0.55f, 6.5f, 0.17f, sparkleTex, false);
+                new Color(1f, 0.59f, 0.75f, 1f), 30, 0.55f, 6.5f, 0.17f, sparkleTex, false);
             crashFx.transform.localPosition = new Vector3(0f, 0.8f, 0f);
 
             GameObject sparkleGo = new GameObject("CoinSparkleFX");
             sparkleGo.transform.position = new Vector3(0f, 1.2f, 4f);
             ParticleSystem coinSparkle = CreateParticleFx("CoinSparkle", sparkleGo.transform, Vector3.zero,
-                new Color32(255, 236, 150, 255), 18, 0.42f, 3.2f, 0.14f, sparkleTex, true);
+                new Color(1f, 0.93f, 0.59f, 1f), 18, 0.42f, 3.2f, 0.14f, sparkleTex, true);
+
+            ParticleSystem dustFx = CreateDustFx(playerGo.transform, sparkleTex);
 
             GameObject cameraControllerGo = cameraGo;
             CameraController cameraController = cameraControllerGo.AddComponent<CameraController>();
             SerializedObject cameraSo = new SerializedObject(cameraController);
             SetObject(cameraSo, "target", playerGo.transform);
-            cameraSo.FindProperty("offset").vector3Value = new Vector3(0f, CameraHeight, -CameraDistance);
+            SetFloat(cameraSo, "titleAngle", 28f);
+            SetFloat(cameraSo, "titleDistance", 5.4f);
+            SetFloat(cameraSo, "titleHeight", 1.55f);
+            SetFloat(cameraSo, "titleFov", 42f);
+            SetFloat(cameraSo, "gameOverDistance", 4.9f);
+            SetFloat(cameraSo, "gameOverHeight", 1.5f);
+            SetFloat(cameraSo, "gameOverFov", 41f);
+            SetFloat(cameraSo, "chaseDistance", CameraDistance);
+            SetFloat(cameraSo, "chaseHeight", CameraHeight);
+            SetFloat(cameraSo, "chaseFov", CameraFov);
+            SetFloat(cameraSo, "maxFovBoost", 12f);
+            SetFloat(cameraSo, "orbitDuration", 1.7f);
             SetFloat(cameraSo, "followXFactor", 0.42f);
-            SetFloat(cameraSo, "followSmooth", 8f);
-            SetFloat(cameraSo, "shakeDuration", 0.30f);
-            SetFloat(cameraSo, "shakeMagnitude", 0.38f);
+            SetFloat(cameraSo, "followLag", 0.16f);
+            SetFloat(cameraSo, "laneRollDegrees", 6.5f);
+            SetFloat(cameraSo, "bobAmplitude", 0.038f);
+            SetFloat(cameraSo, "swayAmplitude", 0.022f);
+            SetFloat(cameraSo, "frontLookHeight", 1.25f);
+            SetFloat(cameraSo, "chaseLookHeight", 1.84f);
+            SetFloat(cameraSo, "chaseLookXFactor", 0.62f);
+            SetFloat(cameraSo, "shakeDuration", 0.34f);
+            SetFloat(cameraSo, "shakeMagnitude", 0.42f);
             cameraSo.ApplyModifiedPropertiesWithoutUndo();
 
             PlayerController player = playerGo.AddComponent<PlayerController>();
@@ -936,6 +1038,7 @@ namespace NeonRunner.Editor
             SetFloat(playerSo, "playerHalfDepth", 0.35f);
             SetFloat(playerSo, "invulnerableDuration", 1.4f);
             SetObject(playerSo, "crashEffect", crashFx);
+            SetObject(playerSo, "dustEffect", dustFx);
             SetObject(playerSo, "cameraController", cameraController);
             playerSo.ApplyModifiedPropertiesWithoutUndo();
 
@@ -1035,9 +1138,11 @@ namespace NeonRunner.Editor
             refs.canvas = ui.canvas;
             refs.gameManager = gameManager;
             refs.player = player;
+            refs.cameraController = cameraController;
             refs.kikiAnimator = animator;
             refs.kikiRoot = kikiRoot;
             refs.crashEffect = crashFx;
+            refs.dustEffect = dustFx;
             refs.idleClip = kiki.idleClip;
             refs.runClip = kiki.runClip;
             refs.painClip = kiki.painClip;
@@ -1046,7 +1151,7 @@ namespace NeonRunner.Editor
 
         // ------------------------------------------------------------------ environment builders
 
-        private static void CreateRainbow()
+        private static void CreateRainbow(string namePrefix, float z, float centerX, float baseRadius, float thickness)
         {
             Color32[] colors = new Color32[]
             {
@@ -1055,20 +1160,20 @@ namespace NeonRunner.Editor
             };
             for (int i = 0; i < colors.Length; i++)
             {
-                float radius = 47f - i * 1.15f;
-                GameObject arcGo = new GameObject("RainbowArc" + i);
+                float radius = baseRadius - i * 1.15f;
+                GameObject arcGo = new GameObject(namePrefix + "Arc" + i);
                 LineRenderer line = arcGo.AddComponent<LineRenderer>();
                 const int points = 41;
                 line.positionCount = points;
                 for (int p = 0; p < points; p++)
                 {
                     float angle = Mathf.PI * (p / (float)(points - 1));
-                    float x = -12f + Mathf.Cos(angle) * radius;
+                    float x = centerX + Mathf.Cos(angle) * radius;
                     float y = Mathf.Sin(angle) * radius;
-                    line.SetPosition(p, new Vector3(x, y, 192f));
+                    line.SetPosition(p, new Vector3(x, y, z));
                 }
-                line.startWidth = 1.35f;
-                line.endWidth = 1.35f;
+                line.startWidth = thickness;
+                line.endWidth = thickness;
                 line.numCapVertices = 4;
                 line.numCornerVertices = 4;
                 line.alignment = LineAlignment.View;
@@ -1076,7 +1181,7 @@ namespace NeonRunner.Editor
                 line.useWorldSpace = true;
                 line.shadowCastingMode = ShadowCastingMode.Off;
                 line.receiveShadows = false;
-                line.sharedMaterial = CreateUnlit("Rainbow" + i, colors[i]);
+                line.sharedMaterial = CreateUnlit(namePrefix + "_" + i, colors[i]);
             }
         }
 
@@ -1089,6 +1194,12 @@ namespace NeonRunner.Editor
             AddSphere(root.transform, "p1", new Vector3(-2.7f, -0.35f, 0f), new Vector3(3.0f, 1.9f, 1.9f), material);
             AddSphere(root.transform, "p2", new Vector3(2.9f, -0.25f, 0f), new Vector3(3.2f, 2.1f, 1.9f), material);
             AddSphere(root.transform, "p3", new Vector3(0.5f, 1.35f, 0f), new Vector3(2.4f, 1.8f, 1.7f), material);
+            CloudDrift drift = root.AddComponent<CloudDrift>();
+            SerializedObject so = new SerializedObject(drift);
+            SetFloat(so, "driftRange", 4f + Mathf.Abs(position.x) * 0.06f);
+            SetFloat(so, "driftSpeed", 0.16f + Mathf.Abs(position.z) * 0.0012f);
+            SetFloat(so, "bobAmplitude", 0.4f);
+            so.ApplyModifiedPropertiesWithoutUndo();
         }
 
         private static void CreateBalloon(Vector3 position, Material envelope, float scale)
@@ -1105,51 +1216,91 @@ namespace NeonRunner.Editor
             root.AddComponent<BalloonBobber>();
         }
 
+        private static void AddCurveFollower(GameObject root, Vector3 logicalPosition, bool followCurveYaw = false)
+        {
+            CurveFollower follower = root.AddComponent<CurveFollower>();
+            SerializedObject so = new SerializedObject(follower);
+            SerializedProperty prop = so.FindProperty("logicalPosition");
+            if (prop != null)
+            {
+                prop.vector3Value = logicalPosition;
+            }
+            SerializedProperty yaw = so.FindProperty("snapYawToCurve");
+            if (yaw != null)
+            {
+                yaw.boolValue = followCurveYaw;
+            }
+            so.ApplyModifiedPropertiesWithoutUndo();
+        }
+
         private static void CreateBlossomTree(float x, float z, float scale, Material trunk, Material pinkA, Material pinkB)
         {
             GameObject root = new GameObject("CherryBlossomTree");
-            root.transform.position = new Vector3(x, 0f, z);
+            Vector3 logical = new Vector3(x, 0f, z);
+            root.transform.position = logical;
             root.transform.localScale = Vector3.one * scale;
-            AddCylinder(root.transform, "Trunk", new Vector3(0f, 1.15f, 0f), new Vector3(0.5f, 1.15f, 0.5f), trunk);
-            AddSphere(root.transform, "CrownA", new Vector3(0f, 3.1f, 0f), new Vector3(2.6f, 2.0f, 2.4f), pinkA);
-            AddSphere(root.transform, "CrownB", new Vector3(-1.0f, 2.7f, 0.2f), new Vector3(1.7f, 1.5f, 1.6f), pinkB);
-            AddSphere(root.transform, "CrownC", new Vector3(1.0f, 2.8f, -0.2f), new Vector3(1.8f, 1.5f, 1.6f), pinkA);
-            AddSphere(root.transform, "CrownD", new Vector3(0.1f, 3.9f, 0f), new Vector3(1.5f, 1.3f, 1.4f), pinkB);
+            AddCylinder(root.transform, "Trunk", new Vector3(0f, 1.15f, 0f), new Vector3(0.5f, 1.15f, 0.5f), trunk, false);
+            AddSphere(root.transform, "CrownA", new Vector3(0f, 3.1f, 0f), new Vector3(2.6f, 2.0f, 2.4f), pinkA, false);
+            AddSphere(root.transform, "CrownB", new Vector3(-1.0f, 2.7f, 0.2f), new Vector3(1.7f, 1.5f, 1.6f), pinkB, false);
+            AddSphere(root.transform, "CrownC", new Vector3(1.0f, 2.8f, -0.2f), new Vector3(1.8f, 1.5f, 1.6f), pinkA, false);
+            AddSphere(root.transform, "CrownD", new Vector3(0.1f, 3.9f, 0f), new Vector3(1.5f, 1.3f, 1.4f), pinkB, false);
+            AddCurveFollower(root, logical);
         }
 
         private static void CreateFence(float x, float zStart, float zEnd, Material white)
         {
-            GameObject root = new GameObject("WhitePicketFence");
-            root.transform.position = new Vector3(x, 0f, 0f);
-            float length = zEnd - zStart;
-            float centerZ = (zStart + zEnd) * 0.5f;
-            AddBox(root.transform, "RailTop", new Vector3(0f, 0.56f, centerZ), new Vector3(0.06f, 0.09f, length), white);
-            AddBox(root.transform, "RailBottom", new Vector3(0f, 0.28f, centerZ), new Vector3(0.06f, 0.09f, length), white);
-            int count = Mathf.FloorToInt(length / 0.95f);
-            for (int i = 0; i <= count; i++)
+            float total = zEnd - zStart;
+            int segmentCount = Mathf.Max(1, Mathf.RoundToInt(total / 4.2f));
+            float step = total / segmentCount;
+            for (int s = 0; s < segmentCount; s++)
             {
-                float z = zStart + i * 0.95f;
-                AddBox(root.transform, "Picket", new Vector3(0f, 0.42f, z), new Vector3(0.15f, 0.8f, 0.07f), white);
+                float z0 = zStart + s * step;
+                float centerZ = z0 + step * 0.5f;
+                Vector3 logical = new Vector3(x, 0f, centerZ);
+                GameObject seg = new GameObject("FenceSegment");
+                seg.transform.position = logical;
+                AddBox(seg.transform, "RailTop", new Vector3(0f, 0.56f, 0f), new Vector3(0.06f, 0.09f, step - 0.05f), white, false);
+                AddBox(seg.transform, "RailBottom", new Vector3(0f, 0.28f, 0f), new Vector3(0.06f, 0.09f, step - 0.05f), white, false);
+                for (int p = 0; p < 4; p++)
+                {
+                    float localZ = Mathf.Lerp(-step * 0.5f + 0.45f, step * 0.5f - 0.45f, p / 3f);
+                    AddBox(seg.transform, "Picket", new Vector3(0f, 0.42f, localZ), new Vector3(0.15f, 0.8f, 0.07f), white, false);
+                }
+                AddCurveFollower(seg, logical);
             }
         }
 
         private static void CreateFlower(float x, float z, Material petal, Material stem, Material center)
         {
             GameObject root = new GameObject("Flower");
-            root.transform.position = new Vector3(x, 0f, z);
-            AddCylinder(root.transform, "Stem", new Vector3(0f, 0.22f, 0f), new Vector3(0.06f, 0.22f, 0.06f), stem);
-            AddSphere(root.transform, "Petal", new Vector3(0f, 0.5f, 0f), new Vector3(0.32f, 0.26f, 0.32f), petal);
-            AddSphere(root.transform, "Center", new Vector3(0f, 0.56f, 0f), new Vector3(0.13f, 0.11f, 0.13f), center);
+            Vector3 logical = new Vector3(x, 0f, z);
+            root.transform.position = logical;
+            AddCylinder(root.transform, "Stem", new Vector3(0f, 0.22f, 0f), new Vector3(0.06f, 0.22f, 0.06f), stem, false);
+            AddSphere(root.transform, "Petal", new Vector3(0f, 0.5f, 0f), new Vector3(0.32f, 0.26f, 0.32f), petal, false);
+            AddSphere(root.transform, "Center", new Vector3(0f, 0.56f, 0f), new Vector3(0.13f, 0.11f, 0.13f), center, false);
+            AddCurveFollower(root, logical);
+        }
+
+        private static void CreateBush(float x, float z, float scale, Material greenA, Material greenB)
+        {
+            GameObject root = new GameObject("Bush");
+            Vector3 logical = new Vector3(x, 0f, z);
+            root.transform.position = logical;
+            root.transform.localScale = Vector3.one * scale;
+            AddSphere(root.transform, "Body", new Vector3(0f, 0.34f, 0f), new Vector3(1.05f, 0.72f, 0.95f), greenA, false);
+            AddSphere(root.transform, "Top", new Vector3(0.24f, 0.56f, 0.1f), new Vector3(0.66f, 0.52f, 0.62f), greenB, false);
+            AddCurveFollower(root, logical);
         }
 
         private static void CreateWindmill(Vector3 position, Material wall, Material roof, Material blades, Material hub)
         {
             GameObject root = new GameObject("Windmill");
             root.transform.position = position;
-            AddCylinder(root.transform, "Tower", new Vector3(0f, 3.2f, 0f), new Vector3(2.3f, 3.2f, 2.3f), wall);
-            CreateConeObject(root.transform, "Roof", new Vector3(0f, 6.4f, 0f), new Vector3(2.8f, 1.9f, 2.8f), roof);
-            AddBox(root.transform, "Door", new Vector3(0f, 0.9f, -1.12f), new Vector3(0.9f, 1.8f, 0.12f), AssetDatabase.LoadAssetAtPath<Material>(MaterialsFolder + "/CastleGate.mat"));
-            AddBox(root.transform, "Window", new Vector3(0f, 4.1f, -0.92f), new Vector3(0.6f, 0.6f, 0.12f), AssetDatabase.LoadAssetAtPath<Material>(MaterialsFolder + "/CastleGate.mat"));
+            AddCylinder(root.transform, "Tower", new Vector3(0f, 3.2f, 0f), new Vector3(2.3f, 3.2f, 2.3f), wall, false);
+            CreateConeObject(root.transform, "Roof", new Vector3(0f, 6.4f, 0f), new Vector3(2.8f, 1.9f, 2.8f), roof, false);
+            Material gateMat = AssetDatabase.LoadAssetAtPath<Material>(MaterialsFolder + "/CastleGate.mat");
+            AddBox(root.transform, "Door", new Vector3(0f, 0.9f, -1.12f), new Vector3(0.9f, 1.8f, 0.12f), gateMat, false);
+            AddBox(root.transform, "Window", new Vector3(0f, 4.1f, -0.92f), new Vector3(0.6f, 0.6f, 0.12f), gateMat, false);
 
             Transform hubRoot = new GameObject("Blades").transform;
             hubRoot.SetParent(root.transform, false);
@@ -1158,29 +1309,106 @@ namespace NeonRunner.Editor
             for (int i = 0; i < 4; i++)
             {
                 Quaternion rot = Quaternion.Euler(0f, 0f, i * 90f);
-                GameObject blade = AddBox(hubRoot, "Blade" + i, rot * new Vector3(0f, 1.45f, 0f), new Vector3(0.34f, 2.9f, 0.09f), blades);
+                GameObject blade = AddBox(hubRoot, "Blade" + i, rot * new Vector3(0f, 1.45f, 0f), new Vector3(0.34f, 2.9f, 0.09f), blades, false);
                 blade.transform.localRotation = rot;
             }
-            AddSphere(hubRoot, "Hub", new Vector3(0f, 0f, -0.08f), new Vector3(0.55f, 0.55f, 0.4f), hub);
+            AddSphere(hubRoot, "Hub", new Vector3(0f, 0f, -0.08f), new Vector3(0.55f, 0.55f, 0.4f), hub, false);
             hubRoot.gameObject.AddComponent<WindmillSpinner>();
+            AddCurveFollower(root, position, true);
         }
 
         private static void CreateCastle(Material wall, Material roof, Material gate)
         {
             GameObject root = new GameObject("PinkCastle");
-            root.transform.position = new Vector3(13f, 0f, 120f);
-            AddBox(root.transform, "MainWall", new Vector3(0f, 3.6f, 0f), new Vector3(11f, 7.2f, 5f), wall);
-            AddBox(root.transform, "Gate", new Vector3(0f, 1.6f, -2.56f), new Vector3(2.0f, 3.2f, 0.14f), gate);
-            AddCylinder(root.transform, "Keep", new Vector3(0f, 6.2f, 0.4f), new Vector3(3.4f, 3.6f, 3.4f), wall);
-            CreateConeObject(root.transform, "KeepRoof", new Vector3(0f, 9.9f, 0.4f), new Vector3(4.4f, 3.0f, 4.4f), roof);
+            Vector3 logical = new Vector3(13f, 0f, 120f);
+            root.transform.position = logical;
+            AddBox(root.transform, "MainWall", new Vector3(0f, 3.6f, 0f), new Vector3(11f, 7.2f, 5f), wall, false);
+            AddBox(root.transform, "Gate", new Vector3(0f, 1.6f, -2.56f), new Vector3(2.0f, 3.2f, 0.14f), gate, false);
+            AddCylinder(root.transform, "Keep", new Vector3(0f, 6.2f, 0.4f), new Vector3(3.4f, 3.6f, 3.4f), wall, false);
+            CreateConeObject(root.transform, "KeepRoof", new Vector3(0f, 9.9f, 0.4f), new Vector3(4.4f, 3.0f, 4.4f), roof, false);
 
             float[] towerX = new float[] { -5.6f, 5.6f, -5.6f, 5.6f };
             float[] towerZ = new float[] { -1.8f, -1.8f, 1.8f, 1.8f };
             for (int i = 0; i < 4; i++)
             {
-                AddCylinder(root.transform, "Tower" + i, new Vector3(towerX[i], 5.2f, towerZ[i]), new Vector3(2.6f, 5.2f, 2.6f), wall);
-                CreateConeObject(root.transform, "TowerRoof" + i, new Vector3(towerX[i], 11.4f, towerZ[i]), new Vector3(3.3f, 2.8f, 3.3f), roof);
+                AddCylinder(root.transform, "Tower" + i, new Vector3(towerX[i], 5.2f, towerZ[i]), new Vector3(2.6f, 5.2f, 2.6f), wall, false);
+                CreateConeObject(root.transform, "TowerRoof" + i, new Vector3(towerX[i], 11.4f, towerZ[i]), new Vector3(3.3f, 2.8f, 3.3f), roof, false);
             }
+            AddCurveFollower(root, logical, true);
+        }
+
+        // ------------------------------------------------------------------ curved track mesh helpers (seq 618)
+
+        private static Mesh CreateStripMeshAsset(string assetName, float[] xs, float[] ys, float zStart, float zEnd,
+            int segments, float uvVMetresPerTile)
+        {
+            string path = MeshesFolder + "/" + assetName + ".asset";
+            if (AssetDatabase.LoadAssetAtPath<Mesh>(path) != null)
+            {
+                AssetDatabase.DeleteAsset(path);
+            }
+            int cols = xs.Length;
+            Vector3[] verts = new Vector3[(segments + 1) * cols];
+            Vector2[] uvs = new Vector2[verts.Length];
+            for (int s = 0; s <= segments; s++)
+            {
+                float t = s / (float)segments;
+                float z = Mathf.Lerp(zStart, zEnd, t);
+                for (int c = 0; c < cols; c++)
+                {
+                    int idx = s * cols + c;
+                    verts[idx] = new Vector3(xs[c], ys[c], z);
+                    uvs[idx] = new Vector2(cols == 1 ? 0f : c / (float)(cols - 1), z / uvVMetresPerTile);
+                }
+            }
+            int[] tris = new int[segments * (cols - 1) * 6];
+            int ti = 0;
+            for (int s = 0; s < segments; s++)
+            {
+                for (int c = 0; c < cols - 1; c++)
+                {
+                    int i0 = s * cols + c;
+                    int i1 = s * cols + c + 1;
+                    int j0 = (s + 1) * cols + c;
+                    int j1 = (s + 1) * cols + c + 1;
+                    tris[ti++] = i0;
+                    tris[ti++] = j0;
+                    tris[ti++] = i1;
+                    tris[ti++] = j0;
+                    tris[ti++] = j1;
+                    tris[ti++] = i1;
+                }
+            }
+            Mesh mesh = new Mesh();
+            mesh.name = assetName;
+            mesh.vertices = verts;
+            mesh.uv = uvs;
+            mesh.triangles = tris;
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            AssetDatabase.CreateAsset(mesh, path);
+            return mesh;
+        }
+
+        private static GameObject CreateCurvedTrackObject(string name, Mesh mesh, Material material)
+        {
+            GameObject go = new GameObject(name);
+            MeshFilter filter = go.AddComponent<MeshFilter>();
+            filter.sharedMesh = mesh;
+            MeshRenderer renderer = go.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial = material;
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+            renderer.receiveShadows = true;
+            go.AddComponent<CurvedGridMesh>();
+            return go;
+        }
+
+        private static void AttachRoadScroller(GameObject target, float metresPerTile)
+        {
+            RoadScroller scroller = target.AddComponent<RoadScroller>();
+            SerializedObject so = new SerializedObject(scroller);
+            SetFloat(so, "worldLengthPerTile", metresPerTile);
+            so.ApplyModifiedPropertiesWithoutUndo();
         }
 
         // ------------------------------------------------------------------ Kiki materials & accessories
@@ -1196,6 +1424,9 @@ namespace NeonRunner.Editor
                     materials[m] = ConvertKikiMaterial(materials[m]);
                 }
                 renderers[r].sharedMaterials = materials;
+                // Real-time shadows: Kiki casts a crisp shadow onto the pastel road (seq 618).
+                renderers[r].shadowCastingMode = ShadowCastingMode.On;
+                renderers[r].receiveShadows = true;
             }
         }
 
@@ -1309,6 +1540,69 @@ namespace NeonRunner.Editor
                 if (texture != null)
                 {
                     mat.SetTexture("_BaseMap", texture);
+                }
+                EditorUtility.SetDirty(mat);
+                renderer.sharedMaterial = mat;
+            }
+            return ps;
+        }
+
+        /// <summary>Running dust puffs kicked up under Kiki's feet (seq 618). Loop + rate controlled by PlayerController.</summary>
+        private static ParticleSystem CreateDustFx(Transform playerRoot, Texture2D sparkleTex)
+        {
+            GameObject go = new GameObject("FootDustFX");
+            go.transform.SetParent(playerRoot, false);
+            go.transform.localPosition = new Vector3(0f, 0.06f, -0.08f);
+
+            ParticleSystem ps = go.AddComponent<ParticleSystem>();
+            ParticleSystem.MainModule main = ps.main;
+            main.playOnAwake = false;
+            main.loop = true;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.35f, 0.62f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(1.1f, 2.0f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.14f, 0.28f);
+            main.startColor = new Color(1f, 0.95f, 0.97f, 0.55f);
+            main.maxParticles = 90;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.gravityModifier = -0.02f;
+
+            ParticleSystem.EmissionModule emission = ps.emission;
+            emission.enabled = true;
+            emission.rateOverTime = 0f;
+
+            ParticleSystem.ShapeModule shape = ps.shape;
+            shape.shapeType = ParticleSystemShapeType.Cone;
+            shape.angle = 24f;
+            shape.radius = 0.16f;
+            shape.rotation = new Vector3(0f, 180f, 0f); // puffs shoot backwards, away from the run direction
+
+            ParticleSystem.ColorOverLifetimeModule colorOverLifetime = ps.colorOverLifetime;
+            colorOverLifetime.enabled = true;
+            Gradient gradient = new Gradient();
+            gradient.SetKeys(
+                new[] { new GradientColorKey(new Color(1f, 0.96f, 0.98f), 0f), new GradientColorKey(new Color(1f, 0.92f, 0.96f), 1f) },
+                new[] { new GradientAlphaKey(0.65f, 0f), new GradientAlphaKey(0f, 1f) });
+            colorOverLifetime.color = gradient;
+
+            ParticleSystemRenderer renderer = go.GetComponent<ParticleSystemRenderer>();
+            Shader shader = Shader.Find("Universal Render Pipeline/Particles/Unlit");
+            if (shader != null && renderer != null)
+            {
+                string matPath = MaterialsFolder + "/DustFX.mat";
+                Material mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+                if (mat == null)
+                {
+                    mat = new Material(shader);
+                    AssetDatabase.CreateAsset(mat, matPath);
+                }
+                else
+                {
+                    mat.shader = shader;
+                }
+                mat.SetColor("_BaseColor", Color.white);
+                if (sparkleTex != null)
+                {
+                    mat.SetTexture("_BaseMap", sparkleTex);
                 }
                 EditorUtility.SetDirty(mat);
                 renderer.sharedMaterial = mat;
@@ -1515,23 +1809,23 @@ namespace NeonRunner.Editor
             RectTransform resumeLabelRt = CreateUiRect("Label", resumeRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
             CreateText(resumeLabelRt, "계속하기", font, 78, TextAnchor.MiddleCenter, white, true, true);
 
-            // --- GameOverPanel ---
+            // --- GameOverPanel: light dim + bottom info so Kiki's face stays visible in the front camera (seq 617)
             RectTransform overRt = CreateUiRect("GameOverPanel", canvasGo.transform, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
             ui.gameOverPanel = overRt.gameObject;
             Image overDim = overRt.gameObject.AddComponent<Image>();
-            overDim.color = new Color(0.20f, 0.13f, 0.28f, 0.64f);
+            overDim.color = new Color(0.20f, 0.13f, 0.28f, 0.20f);
 
-            RectTransform overTitleRt = CreateUiRect("Title", overRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 330f), new Vector2(900f, 180f));
+            RectTransform overTitleRt = CreateUiRect("Title", overRt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -150f), new Vector2(900f, 190f));
             Text overTitle = CreateText(overTitleRt, "게임 오버", font, 132, TextAnchor.MiddleCenter, white, true, true);
             overTitle.gameObject.AddComponent<Outline>().effectColor = new Color(0.95f, 0.42f, 0.62f, 0.9f);
 
-            RectTransform finalScoreRt = CreateUiRect("FinalScoreText", overRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 100f), new Vector2(900f, 130f));
+            RectTransform finalScoreRt = CreateUiRect("FinalScoreText", overRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 600f), new Vector2(900f, 130f));
             ui.finalScoreText = CreateText(finalScoreRt, "점수 0", font, 92, TextAnchor.MiddleCenter, white, true, true);
 
-            RectTransform finalBestRt = CreateUiRect("FinalBestText", overRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -10f), new Vector2(900f, 90f));
+            RectTransform finalBestRt = CreateUiRect("FinalBestText", overRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 505f), new Vector2(900f, 96f));
             ui.finalBestText = CreateText(finalBestRt, "최고 0", font, 62, TextAnchor.MiddleCenter, new Color(1f, 0.88f, 0.94f, 1f), true, true);
 
-            RectTransform restartRt = CreateUiRect("RestartButton", overRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -220f), new Vector2(640f, 184f));
+            RectTransform restartRt = CreateUiRect("RestartButton", overRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 150f), new Vector2(640f, 184f));
             Button restartButton = CreateSpriteButton(restartRt, buttonSprite, true, new UnityEngine.Events.UnityAction(gameManager.OnRestartPressed));
             ui.restartButton = restartButton;
             RectTransform restartLabelRt = CreateUiRect("Label", restartRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
@@ -1688,38 +1982,63 @@ namespace NeonRunner.Editor
                 GameObject conePrefab = AssetDatabase.LoadAssetAtPath<GameObject>(PrefabsFolder + "/ObstacleCone.prefab");
                 GameObject coinPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(PrefabsFolder + "/Coin.prefab");
 
-                // 1) Title (Ready) frame
+                // Phase chosen so the road ahead visibly sweeps left and descends downhill (see TrackCurve).
+                const float capturePhase = 70f;
+
+                // 1) Title (Ready): front camera showing Kiki's face + title backdrop (trees/rainbow/hills).
+                TrackCurve.DebugPhase = 0f;
+                ApplyWorldCurveNow();
+                refs.player.transform.position = TrackCurve.ToWorld(0f, 0f, 0f);
                 refs.gameManager.EditorCaptureSetState(GameState.Ready, 3, 0, 0);
+                refs.cameraController.EditorCapturePose(GameState.Ready, 0f, 0f, 0f);
                 SampleClip(refs, refs.idleClip, 0.8f);
-                RenderToPng(refs.cam, rt, width, height, Path.Combine(dir, "01_ready.png"));
+                RenderToPng(refs.cam, rt, width, height, Path.Combine(dir, "01_title_front_camera.png"));
 
-                // 2) Running frame
+                // 2) Running: chase camera behind Kiki on the curved road + downhill + dust + perspective.
+                TrackCurve.DebugPhase = capturePhase;
+                ApplyWorldCurveNow();
+                refs.player.transform.position = TrackCurve.ToWorld(0f, 0f, 0f);
                 refs.gameManager.EditorCaptureSetState(GameState.Playing, 3, 7, 1280);
+                refs.cameraController.EditorCapturePose(GameState.Playing, 1f, 0f, 0.65f);
                 SampleClip(refs, refs.runClip, 0.23f);
-                tempObjects.Add(InstantiatePreview(cratePrefab, new Vector3(-LaneWidth, 0f, 8.5f)));
-                tempObjects.Add(InstantiatePreview(conePrefab, new Vector3(LaneWidth, 0f, 9.8f)));
-                tempObjects.Add(InstantiatePreview(coinPrefab, new Vector3(0f, 0.95f, 5.2f)));
-                tempObjects.Add(InstantiatePreview(coinPrefab, new Vector3(0f, 0.95f, 6.9f)));
-                tempObjects.Add(InstantiatePreview(coinPrefab, new Vector3(0f, 0.95f, 8.6f)));
-                RenderToPng(refs.cam, rt, width, height, Path.Combine(dir, "02_running.png"));
+                tempObjects.Add(InstantiatePreview(cratePrefab, TrackCurve.ToWorld(-LaneWidth, 0f, 8.5f)));
+                tempObjects.Add(InstantiatePreview(conePrefab, TrackCurve.ToWorld(LaneWidth, 0f, 9.8f)));
+                tempObjects.Add(InstantiatePreview(coinPrefab, TrackCurve.ToWorld(0f, 0.95f, 5.2f)));
+                tempObjects.Add(InstantiatePreview(coinPrefab, TrackCurve.ToWorld(0f, 0.95f, 6.9f)));
+                tempObjects.Add(InstantiatePreview(coinPrefab, TrackCurve.ToWorld(0f, 0.95f, 8.6f)));
+                if (refs.dustEffect != null)
+                {
+                    ParticleSystem.EmissionModule dustEmission = refs.dustEffect.emission;
+                    dustEmission.rateOverTime = 22f; // PlayerController normally sets this each frame; edit mode has no Update
+                    refs.dustEffect.Clear();
+                    refs.dustEffect.Simulate(0.55f, true, true);
+                }
+                RenderToPng(refs.cam, rt, width, height, Path.Combine(dir, "02_running_rear_curved_road.png"));
 
-                // 3) Collision frame (2 hearts left, crash FX, pain pose, obstacle in front)
+                // 3) Collision moment: rear camera, 2 hearts, crash FX, pain pose, obstacle right in front.
                 refs.gameManager.EditorCaptureSetState(GameState.Playing, 2, 7, 1280);
+                refs.cameraController.EditorCapturePose(GameState.Playing, 1f, 0f, 0.65f);
                 SampleClip(refs, refs.painClip != null ? refs.painClip : refs.runClip, 0.35f);
                 if (tempObjects.Count > 0 && tempObjects[0] != null)
                 {
-                    tempObjects[0].transform.position = new Vector3(0f, 0f, 2.2f);
+                    tempObjects[0].transform.position = TrackCurve.ToWorld(0f, 0f, 2.2f);
                 }
                 if (tempObjects.Count > 1 && tempObjects[1] != null)
                 {
-                    tempObjects[1].transform.position = new Vector3(LaneWidth, 0f, 8.5f);
+                    tempObjects[1].transform.position = TrackCurve.ToWorld(LaneWidth, 0f, 8.5f);
                 }
                 if (refs.crashEffect != null)
                 {
-                    refs.crashEffect.transform.position = new Vector3(0f, 0.9f, 0.4f);
+                    refs.crashEffect.transform.position = TrackCurve.ToWorld(0f, 0.9f, 0.4f);
                     refs.crashEffect.Simulate(0.10f, true, true);
                 }
                 RenderToPng(refs.cam, rt, width, height, Path.Combine(dir, "03_collision.png"));
+
+                // 4) GameOver: camera orbited back to the front showing Kiki's face (@pain) + GameOver UI.
+                refs.gameManager.EditorCaptureSetState(GameState.GameOver, 2, 7, 1280);
+                refs.cameraController.EditorCapturePose(GameState.GameOver, 0f, 0f, 0f);
+                SampleClip(refs, refs.painClip != null ? refs.painClip : refs.idleClip, 0.55f);
+                RenderToPng(refs.cam, rt, width, height, Path.Combine(dir, "04_gameover_front_camera.png"));
 
                 for (int i = 0; i < tempObjects.Count; i++)
                 {
@@ -1740,12 +2059,30 @@ namespace NeonRunner.Editor
                     refs.kikiAnimator.enabled = true;
                 }
 
-                // Restore Ready state so the in-memory scene matches the saved scene.
+                // Restore phase 0 + Ready state so the in-memory scene matches the saved scene.
+                TrackCurve.DebugPhase = 0f;
+                ApplyWorldCurveNow();
+                refs.player.transform.position = TrackCurve.ToWorld(0f, 0f, 0f);
+                refs.cameraController.EditorCapturePose(GameState.Ready, 0f, 0f, 0f);
                 refs.gameManager.EditorCaptureSetState(GameState.Ready, 3, 0, 0);
             }
             catch (Exception ex)
             {
                 Debug.LogWarning("[NeonRunnerBuilder] Screenshot capture skipped: " + ex.Message);
+            }
+        }
+
+        private static void ApplyWorldCurveNow()
+        {
+            CurvedGridMesh[] meshes = UnityEngine.Object.FindObjectsOfType<CurvedGridMesh>();
+            for (int i = 0; i < meshes.Length; i++)
+            {
+                meshes[i].ApplyNow();
+            }
+            CurveFollower[] followers = UnityEngine.Object.FindObjectsOfType<CurveFollower>();
+            for (int i = 0; i < followers.Length; i++)
+            {
+                followers[i].ApplyNow();
             }
         }
 

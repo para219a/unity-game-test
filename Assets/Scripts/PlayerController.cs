@@ -28,6 +28,7 @@ public class PlayerController : MonoBehaviour
     [SerializeField] private float playerHalfDepth = 0.35f;
     [SerializeField] private float invulnerableDuration = 1.4f;
     [SerializeField] private ParticleSystem crashEffect;
+    [SerializeField] private ParticleSystem dustEffect;
     [SerializeField] private CameraController cameraController;
 
     private static readonly int StateIdle = Animator.StringToHash("Idle");
@@ -51,6 +52,10 @@ public class PlayerController : MonoBehaviour
     public bool IsDead => isDead;
     public float X => transform.position.x;
     public float Z => transform.position.z;
+    /// <summary>Lane-space X (without the track curve offset).</summary>
+    public float LogicalX => currentX;
+    /// <summary>SmoothDamp lane velocity normalised to -1..1 (drives the camera counter-roll).</summary>
+    public float LaneVelocityNormalized => Mathf.Clamp(velocityX / 22f, -1f, 1f);
     public float HalfWidth => playerHalfWidth;
     public float HalfDepth => playerHalfDepth;
     public bool IsInvulnerable => invulnTimer > 0f;
@@ -59,9 +64,7 @@ public class PlayerController : MonoBehaviour
     {
         laneIndex = laneCount / 2;
         currentX = LaneX(laneIndex);
-        Vector3 p = transform.position;
-        p.x = currentX;
-        transform.position = p;
+        ApplyWorldPosition();
 
         if (visualPivot == null)
         {
@@ -91,11 +94,46 @@ public class PlayerController : MonoBehaviour
         tilt = 0f;
         dragAccum = 0f;
         pointerDown = false;
-        Vector3 p = transform.position;
-        p.x = currentX;
-        transform.position = p;
+        ApplyWorldPosition();
         SetRenderersVisible(true);
         PlayAnim(StateRun);
+        if (dustEffect != null)
+        {
+            dustEffect.Clear();
+            dustEffect.Play();
+        }
+    }
+
+    private void ApplyWorldPosition()
+    {
+        // Logical lane X + shared 3D track curve offset (bend X + hill Y) at the player's z = 0.
+        transform.position = new Vector3(
+            currentX + TrackCurve.OffsetX(0f),
+            TrackCurve.OffsetY(0f),
+            0f);
+    }
+
+    private void UpdateDust(bool running, float speedT)
+    {
+        if (dustEffect == null)
+        {
+            return;
+        }
+
+        ParticleSystem.EmissionModule emission = dustEffect.emission;
+        emission.rateOverTime = running ? Mathf.Lerp(10f, 24f, speedT) : 0f;
+
+        if (running)
+        {
+            if (!dustEffect.isPlaying && !isDead)
+            {
+                dustEffect.Play();
+            }
+        }
+        else if (dustEffect.isPlaying)
+        {
+            dustEffect.Stop(true, ParticleSystemStopBehavior.StopEmitting);
+        }
     }
 
     private void Update()
@@ -104,12 +142,14 @@ public class PlayerController : MonoBehaviour
         {
             UpdateTilt(0f);
             UpdateHop(false);
+            UpdateDust(false, 0f);
             return;
         }
 
         if (isDead)
         {
             UpdateTilt(0f);
+            UpdateDust(false, 0f);
             return;
         }
 
@@ -117,15 +157,13 @@ public class PlayerController : MonoBehaviour
 
         float targetX = LaneX(laneIndex);
         currentX = Mathf.SmoothDamp(currentX, targetX, ref velocityX, laneChangeSmooth);
-
-        Vector3 position = transform.position;
-        position.x = currentX;
-        transform.position = position;
+        ApplyWorldPosition();
 
         UpdateTilt(velocityX);
         UpdateHop(true);
         UpdateInvulnerability();
         UpdatePainAnim();
+        UpdateDust(true, GameManager.Instance.DifficultyT);
     }
 
     private void HandleInput()
@@ -370,6 +408,7 @@ public class PlayerController : MonoBehaviour
             invulnTimer = 0f;
             SetRenderersVisible(true);
             renderersVisible = true;
+            UpdateDust(false, 0f);
             PlayAnim(StatePain);
             if (GameManager.Instance != null)
             {

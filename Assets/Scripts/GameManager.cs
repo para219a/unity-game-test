@@ -62,6 +62,8 @@ public class GameManager : MonoBehaviour
     public int BestScore { get; private set; }
     public float CurrentSpeed { get; private set; }
     public float DifficultyT { get; private set; }
+    /// <summary>Cumulative distance travelled while playing — drives the 3D track curvature phase.</summary>
+    public float Travelled { get; private set; }
     public PlayerController Player { get { return playerController; } }
     public CameraController CameraController { get { return cameraController; } }
 
@@ -121,6 +123,7 @@ public class GameManager : MonoBehaviour
         scoreFloat = 0f;
         elapsedPlayingTime = 0f;
         DifficultyT = 0f;
+        Travelled = 0f;
         CurrentSpeed = readyScrollSpeed;
 
         VibrationHelper.Init();
@@ -150,6 +153,7 @@ public class GameManager : MonoBehaviour
             elapsedPlayingTime += dt;
             DifficultyT = Mathf.Clamp01(elapsedPlayingTime / Mathf.Max(0.01f, speedRampSeconds));
             CurrentSpeed = Mathf.Lerp(baseSpeed, maxSpeed, DifficultyT);
+            Travelled += CurrentSpeed * dt;
             scoreFloat += CurrentSpeed * dt * scorePerMeter;
 
             int newScore = Mathf.FloorToInt(scoreFloat);
@@ -191,6 +195,7 @@ public class GameManager : MonoBehaviour
         Coins = 0;
         Hearts = maxHearts;
         CurrentSpeed = baseSpeed;
+        Travelled = 0f;
 
         SetState(GameState.Playing);
         if (playerController != null)
@@ -302,7 +307,8 @@ public class GameManager : MonoBehaviour
         }
         RefreshHud(true);
         RefreshPanels();
-        Time.timeScale = 0f;
+        // NOTE: timeScale stays 1 on GameOver so Kiki's @pain pose and the front-orbit camera
+        // (which uses unscaled time) stay alive. Gameplay movers stop because state != Playing.
     }
 
     private void SetState(GameState nextState)

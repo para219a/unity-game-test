@@ -2,6 +2,7 @@ using UnityEngine;
 
 /// <summary>
 /// Pooled spinning coin. Moves in FixedUpdate and collects with a swept z-interval test.
+/// Logical X/Y/Z is mapped through TrackCurve to follow the curved road and hills.
 /// </summary>
 public class CoinPickup : MonoBehaviour
 {
@@ -11,15 +12,21 @@ public class CoinPickup : MonoBehaviour
 
     private ObstacleSpawner owner;
     private bool active;
+    private float logicalX;
+    private float logicalY;
+    private float logicalZ;
 
     public void SetPool(ObstacleSpawner spawner)
     {
         owner = spawner;
     }
 
-    public void Activate(Vector3 position)
+    public void Activate(Vector3 logicalPosition)
     {
-        transform.position = position;
+        logicalX = logicalPosition.x;
+        logicalY = logicalPosition.y;
+        logicalZ = logicalPosition.z;
+        transform.position = TrackCurve.ToWorld(logicalX, logicalY, logicalZ);
         active = true;
         gameObject.SetActive(true);
     }
@@ -56,12 +63,10 @@ public class CoinPickup : MonoBehaviour
             return;
         }
 
-        float prevZ = transform.position.z;
+        float prevZ = logicalZ;
         float newZ = prevZ - gm.CurrentSpeed * Time.fixedDeltaTime;
-
-        Vector3 position = transform.position;
-        position.z = newZ;
-        transform.position = position;
+        logicalZ = newZ;
+        transform.position = TrackCurve.ToWorld(logicalX, logicalY, logicalZ);
 
         PlayerController player = gm.Player;
         if (player != null && !player.IsDead)
@@ -69,9 +74,9 @@ public class CoinPickup : MonoBehaviour
             float sweptMin = newZ - collectRadius;
             float sweptMax = prevZ + collectRadius;
             bool zOverlap = sweptMin < player.Z + player.HalfDepth && sweptMax > player.Z - player.HalfDepth;
-            if (zOverlap && Mathf.Abs(position.x - player.X) < collectRadius + player.HalfWidth)
+            if (zOverlap && Mathf.Abs(transform.position.x - player.X) < collectRadius + player.HalfWidth)
             {
-                gm.CollectCoin(new Vector3(position.x, position.y, newZ));
+                gm.CollectCoin(new Vector3(transform.position.x, transform.position.y, newZ));
                 if (owner != null)
                 {
                     owner.RecycleCoin(this);

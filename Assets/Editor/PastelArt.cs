@@ -164,8 +164,8 @@ namespace NeonRunner.Editor
                 }
             }
 
-            // White dashed lane lines at 1/3 and 2/3 of the road width.
-            float[] laneCenters = new float[] { size / 3f, size * 2f / 3f };
+            // White dashed lane lines at 3/8 and 5/8 of the road width (lanes are centred at -2.1 / 0 / +2.1 m).
+            float[] laneCenters = new float[] { size * 0.375f, size * 0.625f };
             for (int line = 0; line < laneCenters.Length; line++)
             {
                 float centerX = laneCenters[line];

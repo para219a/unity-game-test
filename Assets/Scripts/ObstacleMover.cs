@@ -3,6 +3,7 @@ using UnityEngine;
 /// <summary>
 /// Pooled obstacle. Moves in FixedUpdate (review #3) and performs a swept z-interval
 /// collision test against the player's z-span, so fast obstacles can never tunnel through.
+/// Its logical lane X/Z is mapped to world space through TrackCurve so it follows the curved road.
 /// </summary>
 public class ObstacleMover : MonoBehaviour
 {
@@ -12,6 +13,9 @@ public class ObstacleMover : MonoBehaviour
     private float despawnZ = -10f;
     private ObstacleSpawner owner;
     private bool active;
+    private float logicalX;
+    private float logicalY;
+    private float logicalZ;
 
     public int PoolIndex { get; private set; }
     public float HalfWidth => halfWidth;
@@ -22,10 +26,13 @@ public class ObstacleMover : MonoBehaviour
         PoolIndex = poolIndex;
     }
 
-    public void Activate(Vector3 position, float recycleZ)
+    public void Activate(Vector3 logicalPosition, float recycleZ)
     {
         despawnZ = recycleZ;
-        transform.position = position;
+        logicalX = logicalPosition.x;
+        logicalY = logicalPosition.y;
+        logicalZ = logicalPosition.z;
+        transform.position = TrackCurve.ToWorld(logicalX, logicalY, logicalZ);
         active = true;
         gameObject.SetActive(true);
     }
@@ -49,12 +56,10 @@ public class ObstacleMover : MonoBehaviour
             return;
         }
 
-        float prevZ = transform.position.z;
+        float prevZ = logicalZ;
         float newZ = prevZ - gm.CurrentSpeed * Time.fixedDeltaTime;
-
-        Vector3 position = transform.position;
-        position.z = newZ;
-        transform.position = position;
+        logicalZ = newZ;
+        transform.position = TrackCurve.ToWorld(logicalX, logicalY, logicalZ);
 
         PlayerController player = gm.Player;
         if (player != null && !player.IsDead)
@@ -63,9 +68,9 @@ public class ObstacleMover : MonoBehaviour
             float sweptMin = newZ - halfDepth;
             float sweptMax = prevZ + halfDepth;
             bool zOverlap = sweptMin < player.Z + player.HalfDepth && sweptMax > player.Z - player.HalfDepth;
-            if (zOverlap && Mathf.Abs(position.x - player.X) < halfWidth + player.HalfWidth)
+            if (zOverlap && Mathf.Abs(transform.position.x - player.X) < halfWidth + player.HalfWidth)
             {
-                player.TryHitObstacle(position.x, halfWidth, newZ, halfDepth);
+                player.TryHitObstacle(transform.position.x, halfWidth, newZ, halfDepth);
             }
         }
 
