@@ -322,6 +322,7 @@ namespace NeonRunner.Editor
             }
 
             ConfigureKikiImporter(KikiBasePath, false, false);
+            ExtractKikiTextures();
             ConfigureKikiImporter(KikiRunPath, true, true);
             ConfigureKikiImporter(KikiIdlePath, true, true);
             ConfigureKikiImporter(KikiPainPath, true, true);
@@ -383,6 +384,70 @@ namespace NeonRunner.Editor
                 + ", run=" + (assets.runClip != null ? assets.runClip.name + " (" + assets.runClip.length.ToString("F2") + "s)" : "null")
                 + ", pain=" + (assets.painClip != null ? assets.painClip.name : "null"));
             return assets;
+        }
+
+        private const string KikiTextureFolder = "Assets/Models/Kiki/Textures";
+        private static readonly Dictionary<string, Texture2D> KikiTextures = new Dictionary<string, Texture2D>();
+
+        private static string NormalizeTextureKey(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                return "";
+            }
+            string lower = value.ToLowerInvariant();
+            int dot = lower.LastIndexOf('.');
+            if (dot > 0)
+            {
+                lower = lower.Substring(0, dot);
+            }
+            return lower.Replace(" ", "").Replace("-", "_");
+        }
+
+        /// <summary>Extract the embedded FBX textures (critter_body/head/… PNGs) so Kiki is painted, not plain white.</summary>
+        private static void ExtractKikiTextures()
+        {
+            KikiTextures.Clear();
+            EnsureFolder(KikiTextureFolder);
+            ModelImporter importer = AssetImporter.GetAtPath(KikiBasePath) as ModelImporter;
+            if (importer != null)
+            {
+                try
+                {
+                    string abs = Path.GetFullPath(Path.Combine(Application.dataPath, "..", KikiTextureFolder));
+                    Directory.CreateDirectory(abs);
+                    importer.ExtractTextures(abs);
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogWarning("[NeonRunnerBuilder] ExtractTextures failed: " + ex.Message);
+                }
+            }
+            AssetDatabase.Refresh();
+            string[] guids = AssetDatabase.FindAssets("t:Texture2D", new[] { KikiTextureFolder });
+            for (int i = 0; i < guids.Length; i++)
+            {
+                string p = AssetDatabase.GUIDToAssetPath(guids[i]);
+                Texture2D tex = AssetDatabase.LoadAssetAtPath<Texture2D>(p);
+                if (tex != null)
+                {
+                    KikiTextures[NormalizeTextureKey(tex.name)] = tex;
+                }
+            }
+            UnityEngine.Object[] subs = AssetDatabase.LoadAllAssetsAtPath(KikiBasePath);
+            for (int i = 0; i < subs.Length; i++)
+            {
+                Texture2D tex = subs[i] as Texture2D;
+                if (tex != null)
+                {
+                    string key = NormalizeTextureKey(tex.name);
+                    if (!KikiTextures.ContainsKey(key))
+                    {
+                        KikiTextures[key] = tex;
+                    }
+                }
+            }
+            Debug.Log("[NeonRunnerBuilder] Kiki textures: " + string.Join(", ", KikiTextures.Keys));
         }
 
         private static void ConfigureKikiImporter(string path, bool animationOnly, bool loop)
@@ -457,10 +522,6 @@ namespace NeonRunner.Editor
             {
                 return null;
             }
-            if (source.shader != null && source.shader.name.IndexOf("Universal Render Pipeline", StringComparison.Ordinal) >= 0)
-            {
-                return source;
-            }
 
             Texture texture = null;
             if (source.HasProperty("_MainTex"))
@@ -471,7 +532,31 @@ namespace NeonRunner.Editor
             {
                 texture = source.GetTexture("_BaseMap");
             }
-            Color tint = source.HasProperty("_Color") ? source.GetColor("_Color") : Color.white;
+            if (texture == null)
+            {
+                string key = NormalizeTextureKey(source.name);
+                Texture2D found;
+                if (KikiTextures.TryGetValue(key, out found))
+                {
+                    texture = found;
+                }
+                else
+                {
+                    foreach (KeyValuePair<string, Texture2D> pair in KikiTextures)
+                    {
+                        if (pair.Key.Contains(key) || key.Contains(pair.Key))
+                        {
+                            texture = pair.Value;
+                            break;
+                        }
+                    }
+                }
+            }
+            Color tint = Color.white;
+            if (texture == null && source.HasProperty("_Color"))
+            {
+                tint = source.GetColor("_Color");
+            }
 
             string safeName = string.IsNullOrEmpty(source.name) ? "part" : source.name.Replace(" ", "_").Replace("(", "").Replace(")", "");
             string path = MaterialsFolder + "/Kiki_" + safeName + ".mat";
@@ -493,6 +578,7 @@ namespace NeonRunner.Editor
             // Double-sided: the free pack's FBX export has some parts with inverted winding, which back-face culling hides.
             material.SetFloat("_Cull", 0f);
             EditorUtility.SetDirty(material);
+            Debug.Log("[NeonRunnerBuilder] Kiki material " + safeName + " texture=" + (texture != null ? texture.name : "null"));
             return material;
         }
 
@@ -966,9 +1052,10 @@ namespace NeonRunner.Editor
                 GameObject kikiModel = (GameObject)PrefabUtility.InstantiatePrefab(kiki.prefab, pivot);
                 kikiModel.name = "KikiModel";
                 kikiModel.transform.localPosition = Vector3.zero;
-                // The free pack's FBX faces -Z after Unity import; yaw 180 so Kiki faces +Z (front camera at +Z sees her face,
-                // chase camera behind sees her back + backpack).
-                kikiModel.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+                // Keep the imported upright rotation (it carries the FBX axis correction) and yaw 180° around Y so
+                // Kiki faces +Z: the title/game-over front camera at +Z sees her face, the chase camera sees her back.
+                Quaternion importedRotation = kikiModel.transform.localRotation;
+                kikiModel.transform.localRotation = Quaternion.Euler(0f, 180f, 0f) * importedRotation;
                 kikiModel.transform.localScale = Vector3.one;
 
                 // Fit to target height and sit feet on the road.
@@ -1493,9 +1580,11 @@ namespace NeonRunner.Editor
             GameObject pack = new GameObject("MintBackpack");
             pack.transform.SetParent(socket, false);
             pack.transform.position = socket.position + new Vector3(0f, 0.02f, -0.14f);
-            // Kiki's model root is yawed 180 to face +Z; turn the pack the same 180 so its flap/pocket face outward (-Z).
-            pack.transform.rotation = kikiModel.transform.rotation * Quaternion.Euler(0f, 180f, 0f);
+            // World-aligned upright pack facing -Z (flap/pocket outward behind Kiki's back).
+            pack.transform.rotation = Quaternion.identity;
             pack.transform.localScale = Vector3.one * (1f / worldScale);
+            Debug.Log("[NeonRunnerBuilder] Backpack socket=" + socket.name + " socketPos=" + socket.position.ToString("F2")
+                + " packPos=" + pack.transform.position.ToString("F2") + " worldScale=" + worldScale.ToString("F1"));
 
             AddBox(pack.transform, "Body", Vector3.zero, new Vector3(0.50f, 0.50f, 0.24f), mint, false);
             AddBox(pack.transform, "Flap", new Vector3(0f, 0.16f, -0.125f), new Vector3(0.52f, 0.16f, 0.045f), mintLight, false);
