@@ -141,10 +141,12 @@ namespace NeonRunner.Editor
         public static Texture2D CreateRoadTexture()
         {
             const int size = 512;
-            Color32 basePink = new Color32(255, 212, 228, 255);
-            Color32 darkPink = new Color32(246, 190, 212, 255);
-            Color32 white = new Color32(255, 251, 253, 255);
-            Color32 pawPink = new Color32(246, 172, 201, 255);
+            // seq 640 #2: deeper pastel pink albedo so the white dashed lines and paw prints stay crisp
+            // under the bright pastel lighting (the old near-white road washed them out).
+            Color32 basePink = new Color32(238, 146, 176, 255);
+            Color32 darkPink = new Color32(214, 116, 156, 255);
+            Color32 white = new Color32(255, 255, 255, 255);
+            Color32 pawPink = new Color32(184, 74, 122, 255);
             Color32[] px = new Color32[size * size];
 
             for (int y = 0; y < size; y++)
@@ -177,24 +179,24 @@ namespace NeonRunner.Editor
                     {
                         continue;
                     }
-                    for (int x = (int)centerX - 8; x <= (int)centerX + 8; x++)
+                    for (int x = (int)centerX - 11; x <= (int)centerX + 11; x++)
                     {
                         float d = Mathf.Abs(x - centerX);
-                        float a = Mathf.Clamp01(6f - d);
-                        SetPx(px, size, size, x, y, white, a * 0.95f);
+                        float a = Mathf.Clamp01(9f - d);
+                        SetPx(px, size, size, x, y, white, a);
                     }
                 }
             }
 
-            // Subtle paw prints scattered on the pink road.
+            // Bold paw prints scattered on the pink road.
             float[,] paws = new float[,]
             {
-                { 92f, 120f, 1.0f }, { 250f, 330f, 1.15f }, { 420f, 190f, 0.95f },
-                { 130f, 420f, 1.05f }, { 395f, 420f, 1.0f }
+                { 92f, 120f, 1.15f }, { 250f, 330f, 1.30f }, { 420f, 190f, 1.10f },
+                { 130f, 420f, 1.20f }, { 395f, 420f, 1.15f }
             };
             for (int i = 0; i < paws.GetLength(0); i++)
             {
-                DrawPaw(px, size, size, paws[i, 0], paws[i, 1], paws[i, 2], pawPink, 0.9f);
+                DrawPaw(px, size, size, paws[i, 0], paws[i, 1], paws[i, 2], pawPink, 0.95f);
             }
 
             Texture2D texture = NewTexture(size, size, basePink);
@@ -640,6 +642,157 @@ namespace NeonRunner.Editor
                     {
                         SetPx(px, size, size, x, y, warm, a);
                     }
+                }
+            }
+            Texture2D texture = NewTexture(size, size, new Color32(0, 0, 0, 0));
+            Finish(texture, px);
+            return texture;
+        }
+
+        // ---------------------------------------------------------------- v1.1.1 UI sprites (seq 645 / 841)
+
+        /// <summary>White rounded card with a soft pink border (sliced 9-slice, 56px border).</summary>
+        public static Texture2D CreateWhiteCard()
+        {
+            const int size = 192;
+            Color32[] px = new Color32[size * size];
+            Color32 fill = new Color32(255, 255, 255, 255);
+            Color32 border = new Color32(255, 178, 210, 255);
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float sdf = RoundedSdf(x + 0.5f, y + 0.5f, size * 0.5f, size * 0.5f, size * 0.5f - 4f, size * 0.5f - 4f, 46f);
+                    float a = Mathf.Clamp01(0.5f - sdf);
+                    if (a <= 0f)
+                    {
+                        continue;
+                    }
+                    Color32 c = sdf > -7f ? border : fill;
+                    SetPx(px, size, size, x, y, c, a);
+                }
+            }
+            Texture2D texture = NewTexture(size, size, new Color32(0, 0, 0, 0));
+            Finish(texture, px);
+            return texture;
+        }
+
+        /// <summary>Plain white rounded rectangle (tintable via Image.color, sliced 9-slice).</summary>
+        public static Texture2D CreateWhiteRoundRect()
+        {
+            const int size = 192;
+            Color32[] px = new Color32[size * size];
+            Color32 white = new Color32(255, 255, 255, 255);
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float sdf = RoundedSdf(x + 0.5f, y + 0.5f, size * 0.5f, size * 0.5f, size * 0.5f - 4f, size * 0.5f - 4f, 46f);
+                    float a = Mathf.Clamp01(0.5f - sdf);
+                    if (a <= 0f)
+                    {
+                        continue;
+                    }
+                    SetPx(px, size, size, x, y, white, a);
+                }
+            }
+            Texture2D texture = NewTexture(size, size, new Color32(0, 0, 0, 0));
+            Finish(texture, px);
+            return texture;
+        }
+
+        /// <summary>Horizontal 6-colour rainbow bar used as the fever gauge fill (Image.Filled).</summary>
+        public static Texture2D CreateRainbowBar()
+        {
+            const int w = 256;
+            const int h = 32;
+            Color32[] px = new Color32[w * h];
+            Color32[] stops = new Color32[]
+            {
+                new Color32(255, 117, 134, 255), new Color32(255, 172, 112, 255), new Color32(255, 226, 110, 255),
+                new Color32(152, 233, 162, 255), new Color32(126, 200, 255, 255), new Color32(196, 160, 255, 255)
+            };
+            for (int x = 0; x < w; x++)
+            {
+                float t = (x / (float)(w - 1)) * (stops.Length - 1);
+                int i = Mathf.Clamp(Mathf.FloorToInt(t), 0, stops.Length - 2);
+                float f = Mathf.Clamp01(t - i);
+                Color32 c = Color32.Lerp(stops[i], stops[i + 1], f);
+                for (int y = 0; y < h; y++)
+                {
+                    px[y * w + x] = c;
+                }
+            }
+            Texture2D texture = NewTexture(w, h, stops[0]);
+            Finish(texture, px);
+            return texture;
+        }
+
+        /// <summary>Plain white antialiased disc (tintable) for medals, switch knobs and slider handles.</summary>
+        public static Texture2D CreateSolidCircle()
+        {
+            const int size = 128;
+            Color32[] px = new Color32[size * size];
+            Color32 white = new Color32(255, 255, 255, 255);
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = x - 63.5f;
+                    float dy = y - 63.5f;
+                    float r = Mathf.Sqrt(dx * dx + dy * dy);
+                    float a = Mathf.Clamp01(60f - r);
+                    if (a <= 0f)
+                    {
+                        continue;
+                    }
+                    SetPx(px, size, size, x, y, white, a);
+                }
+            }
+            Texture2D texture = NewTexture(size, size, new Color32(0, 0, 0, 0));
+            Finish(texture, px);
+            return texture;
+        }
+
+        private static Color32 RainbowHue(float t)
+        {
+            Color32[] stops = new Color32[]
+            {
+                new Color32(255, 117, 134, 255), new Color32(255, 172, 112, 255), new Color32(255, 226, 110, 255),
+                new Color32(152, 233, 162, 255), new Color32(126, 200, 255, 255), new Color32(196, 160, 255, 255)
+            };
+            float u = Mathf.Repeat(t, 1f) * stops.Length;
+            int i = Mathf.FloorToInt(u) % stops.Length;
+            float f = u - Mathf.FloorToInt(u);
+            return Color32.Lerp(stops[i], stops[(i + 1) % stops.Length], f);
+        }
+
+        /// <summary>Translucent rainbow ring used for the aura behind Kiki while the fever gauge fills (seq 645 / 841).</summary>
+        public static Texture2D CreateRainbowAura()
+        {
+            const int size = 256;
+            Color32[] px = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = x - 127.5f;
+                    float dy = y - 127.5f;
+                    float r = Mathf.Sqrt(dx * dx + dy * dy) / 127.5f;
+                    float inner = 0.50f;
+                    float outer = 0.98f;
+                    if (r <= inner || r >= outer)
+                    {
+                        continue;
+                    }
+                    float a = Mathf.Sin(Mathf.InverseLerp(inner, outer, r) * Mathf.PI) * 0.95f;
+                    if (a <= 0.002f)
+                    {
+                        continue;
+                    }
+                    float angle = Mathf.Atan2(dy, dx) / (2f * Mathf.PI) + 0.5f;
+                    Color32 c = RainbowHue(angle);
+                    SetPx(px, size, size, x, y, c, a);
                 }
             }
             Texture2D texture = NewTexture(size, size, new Color32(0, 0, 0, 0));

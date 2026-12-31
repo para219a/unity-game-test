@@ -3,6 +3,7 @@ using UnityEngine;
 /// <summary>
 /// Pooled spinning coin. Moves in FixedUpdate and collects with a swept z-interval test.
 /// Logical X/Y/Z is mapped through TrackCurve to follow the curved road and hills.
+/// Collection compares logical lane X (no curve error, seq 640 #5).
 /// </summary>
 public class CoinPickup : MonoBehaviour
 {
@@ -64,7 +65,7 @@ public class CoinPickup : MonoBehaviour
         }
 
         float prevZ = logicalZ;
-        float newZ = prevZ - gm.CurrentSpeed * Time.fixedDeltaTime;
+        float newZ = prevZ - gm.WorldSpeed * Time.fixedDeltaTime;
         logicalZ = newZ;
         transform.position = TrackCurve.ToWorld(logicalX, logicalY, logicalZ);
 
@@ -74,7 +75,7 @@ public class CoinPickup : MonoBehaviour
             float sweptMin = newZ - collectRadius;
             float sweptMax = prevZ + collectRadius;
             bool zOverlap = sweptMin < player.Z + player.HalfDepth && sweptMax > player.Z - player.HalfDepth;
-            if (zOverlap && Mathf.Abs(transform.position.x - player.X) < collectRadius + player.HalfWidth)
+            if (zOverlap && Mathf.Abs(logicalX - player.LogicalX) < collectRadius + player.HalfWidth)
             {
                 gm.CollectCoin(new Vector3(transform.position.x, transform.position.y, newZ));
                 if (owner != null)

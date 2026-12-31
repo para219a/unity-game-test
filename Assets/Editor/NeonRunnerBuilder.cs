@@ -84,6 +84,7 @@ namespace NeonRunner.Editor
             public Transform kikiRoot;
             public ParticleSystem crashEffect;
             public ParticleSystem dustEffect;
+            public MenuController menu;
             public AnimationClip idleClip;
             public AnimationClip runClip;
             public AnimationClip painClip;
@@ -92,11 +93,16 @@ namespace NeonRunner.Editor
         private sealed class UiRefs
         {
             public Canvas canvas;
+            public MenuController menu;
             public GameObject hudScores;
             public Text scoreText;
             public Text bestScoreText;
             public Text coinText;
             public Image[] heartIcons;
+            public Image feverFill;
+            public Text feverText;
+            public GameObject jumpHint;
+            public Text jumpHintLabel;
             public GameObject readyPanel;
             public GameObject gameOverPanel;
             public GameObject pausePanel;
@@ -115,7 +121,11 @@ namespace NeonRunner.Editor
         {
             try
             {
-                PrepareAndroidSettings();
+                if (!PrepareAndroidSettings())
+                {
+                    ExitOnlyInBatchMode(1);
+                    return;
+                }
 
                 EnsureFolder(ScenesFolder);
                 EnsureFolder(PrefabsFolder);
@@ -130,6 +140,13 @@ namespace NeonRunner.Editor
                 EnsureUrpPipeline();
 
                 KikiAssets kiki = ConfigureKikiAssets();
+                if (kiki.prefab == null && IsTagReleaseBuild())
+                {
+                    // seq 640 #4: tag releases must never ship the procedural placeholder rabbit.
+                    Debug.LogError("[NeonRunnerBuilder] Tag release build requires the real Kiki model in " + ModelsFolder + " — aborting (no placeholder fallback on release).");
+                    ExitOnlyInBatchMode(1);
+                    return;
+                }
                 SceneRefs refs = BuildScene(kiki);
 
                 if (!EditorSceneManager.SaveScene(refs.scene, ScenePath))
@@ -162,6 +179,18 @@ namespace NeonRunner.Editor
             }
         }
 
+        /// <summary>True when this build was started by a version tag push (GITHUB_REF_TYPE=tag / refs/tags/...).</summary>
+        private static bool IsTagReleaseBuild()
+        {
+            string refType = GetEnvOr("GITHUB_REF_TYPE", "");
+            string gitRef = GetEnvOr("GITHUB_REF", "");
+            if (string.Equals(refType, "tag", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+            return gitRef.StartsWith("refs/tags/", StringComparison.OrdinalIgnoreCase);
+        }
+
         // Review #8: only close the editor process when running in batch mode.
         private static void ExitOnlyInBatchMode(int exitCode)
         {
@@ -192,7 +221,7 @@ namespace NeonRunner.Editor
 
         // ------------------------------------------------------------------ player settings (review #1, #2 + orientation fix)
 
-        private static void PrepareAndroidSettings()
+        private static bool PrepareAndroidSettings()
         {
             if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.Android)
             {
@@ -211,13 +240,13 @@ namespace NeonRunner.Editor
             string version = GetEnvOr("APP_VERSION", GetCommandLineArg("-buildVersion"));
             if (string.IsNullOrEmpty(version))
             {
-                version = "1.1.0";
+                version = "1.1.1";
             }
             string codeArg = GetEnvOr("APP_VERSION_CODE", GetCommandLineArg("-androidVersionCode"));
             int versionCode;
             if (!int.TryParse(codeArg, out versionCode) || versionCode < 1)
             {
-                versionCode = 2;
+                versionCode = 3;
             }
             PlayerSettings.bundleVersion = version;
             PlayerSettings.Android.bundleVersionCode = versionCode;
@@ -264,9 +293,16 @@ namespace NeonRunner.Editor
             }
             else
             {
+                if (IsTagReleaseBuild())
+                {
+                    // seq 640 #4: never fall back to debug signing on a tag release.
+                    Debug.LogError("[NeonRunnerBuilder] Tag release build requires the release keystore (ANDROID_KEYSTORE_* / secrets) — aborting instead of debug-signing.");
+                    return false;
+                }
                 PlayerSettings.Android.useCustomKeystore = false;
-                Debug.LogWarning("[NeonRunnerBuilder] No release keystore provided; falling back to debug signing.");
+                Debug.LogWarning("[NeonRunnerBuilder] No release keystore provided; falling back to debug signing (local/dev build only).");
             }
+            return true;
         }
 
         // ------------------------------------------------------------------ URP pipeline
@@ -853,13 +889,20 @@ namespace NeonRunner.Editor
             Sprite ribbonSprite = PastelArt.SaveSprite(PastelArt.CreateRibbonPill(), TexturesFolder + "/RibbonPill.png", new Vector4(44f, 44f, 44f, 44f));
             Sprite circleSprite = PastelArt.SaveSprite(PastelArt.CreateCircleButton(), TexturesFolder + "/CircleButton.png", Vector4.zero);
             Sprite playSprite = PastelArt.SaveSprite(PastelArt.CreatePlayTriangle(), TexturesFolder + "/PlayTriangle.png", Vector4.zero);
+            Sprite cardSprite = PastelArt.SaveSprite(PastelArt.CreateWhiteCard(), TexturesFolder + "/WhiteCard.png", new Vector4(56f, 56f, 56f, 56f));
+            Sprite roundSprite = PastelArt.SaveSprite(PastelArt.CreateWhiteRoundRect(), TexturesFolder + "/WhiteRoundRect.png", new Vector4(56f, 56f, 56f, 56f));
+            Sprite rainbowSprite = PastelArt.SaveSprite(PastelArt.CreateRainbowBar(), TexturesFolder + "/RainbowBar.png", Vector4.zero);
+            Sprite solidCircleSprite = PastelArt.SaveSprite(PastelArt.CreateSolidCircle(), TexturesFolder + "/SolidCircle.png", Vector4.zero);
+            Texture2D auraTex = PastelArt.SaveWorldTexture(PastelArt.CreateRainbowAura(), TexturesFolder + "/RainbowAura.png", false);
 
             Material matSky = CreateUnlit("SkyGradient", Color.white, skyTex);
             // UVs on the curved road/curb meshes already encode metres/tile, so tiling stays (1,1).
             Material matRoad = CreateLit("Road", Color.white, roadTex, Vector2.one, 0.15f, 0f, 0f);
             Material matCurb = CreateLit("Curb", Color.white, curbTex, Vector2.one, 0.15f, 0f, 0f);
             Material matCrate = CreateLit("Crate", Color.white, crateTex, Vector2.one, 0.12f, 0f, 0f);
+            Material matCrateWood = CreateLit("CrateWood", new Color32(228, 176, 108, 255), null, null, 0.12f);
             Material matBarricade = CreateLit("Barricade", Color.white, barricadeTex, Vector2.one, 0.12f, 0f, 0f);
+            Material matAura = CreateAuraMaterial("FeverAura", auraTex);
 
             Material matCloud = CreateUnlit("Cloud", new Color32(255, 255, 255, 255));
             Material matSun = CreateUnlit("Sun", new Color32(255, 244, 190, 255));
@@ -967,57 +1010,59 @@ namespace NeonRunner.Editor
             AttachRoadScroller(curbRight, CurbTileMeters);
 
             // ---- castle, windmill, trees, fence, flowers, bushes (all follow TrackCurve)
+            // seq 640 #1: near scenery scrolls toward the player and recycles seamlessly; the far castle and
+            // windmill drift slowly (parallax factor 0.15) for a gradual horizon shift.
             CreateCastle(matCastleWall, matCastleRoof, matGate);
             CreateWindmill(new Vector3(-12.5f, 0f, 42f), matWindmillWall, matRoofPink, matFence, matCloud);
 
             float[] treeZ = new float[] { 14f, 22.5f, 31f, 39.5f, 48f, 56.5f, 65f, 73.5f };
             for (int i = 0; i < treeZ.Length; i++)
             {
-                CreateBlossomTree(-6.9f, treeZ[i], 1.35f + (i % 2) * 0.12f, matTrunk, matBlossomA, matBlossomB);
-                CreateBlossomTree(6.9f, treeZ[i] + 4.1f, 1.3f + ((i + 1) % 2) * 0.14f, matTrunk, matBlossomA, matBlossomB);
+                CreateBlossomTree(-6.9f, treeZ[i], 1.35f + (i % 2) * 0.12f, matTrunk, matBlossomA, matBlossomB, true);
+                CreateBlossomTree(6.9f, treeZ[i] + 4.1f, 1.3f + ((i + 1) % 2) * 0.14f, matTrunk, matBlossomA, matBlossomB, true);
             }
             float[] farTreeZ = new float[] { 18f, 34f, 50f, 66f };
             for (int i = 0; i < farTreeZ.Length; i++)
             {
-                CreateBlossomTree(-10.6f, farTreeZ[i], 1.6f, matTrunk, matBlossomB, matBlossomA);
-                CreateBlossomTree(10.6f, farTreeZ[i] + 5f, 1.6f, matTrunk, matBlossomB, matBlossomA);
+                CreateBlossomTree(-10.6f, farTreeZ[i], 1.6f, matTrunk, matBlossomB, matBlossomA, true);
+                CreateBlossomTree(10.6f, farTreeZ[i] + 5f, 1.6f, matTrunk, matBlossomB, matBlossomA, true);
             }
-            // Title backdrop trees behind Kiki (-Z), seen from the front camera.
-            CreateBlossomTree(-6.9f, -7f, 1.45f, matTrunk, matBlossomA, matBlossomB);
-            CreateBlossomTree(6.9f, -10f, 1.4f, matTrunk, matBlossomA, matBlossomB);
-            CreateBlossomTree(-10.4f, -16f, 1.65f, matTrunk, matBlossomB, matBlossomA);
-            CreateBlossomTree(10.4f, -20f, 1.6f, matTrunk, matBlossomB, matBlossomA);
+            // Title backdrop trees behind Kiki (-Z), seen from the front camera (static).
+            CreateBlossomTree(-6.9f, -7f, 1.45f, matTrunk, matBlossomA, matBlossomB, false);
+            CreateBlossomTree(6.9f, -10f, 1.4f, matTrunk, matBlossomA, matBlossomB, false);
+            CreateBlossomTree(-10.4f, -16f, 1.65f, matTrunk, matBlossomB, matBlossomA, false);
+            CreateBlossomTree(10.4f, -20f, 1.6f, matTrunk, matBlossomB, matBlossomA, false);
 
-            CreateFence(-4.95f, 7f, 60f, matFence);
-            CreateFence(4.95f, 7f, 60f, matFence);
-            CreateFence(-4.95f, -21f, -4f, matFence);
-            CreateFence(4.95f, -21f, -4f, matFence);
+            CreateFence(-4.95f, 7f, 60f, matFence, true);
+            CreateFence(4.95f, 7f, 60f, matFence, true);
+            CreateFence(-4.95f, -21f, -4f, matFence, false);
+            CreateFence(4.95f, -21f, -4f, matFence, false);
 
             Material[] flowerMats = new Material[] { matFlowerPink, matFlowerYellow, matFlowerWhite, matFlowerPurple };
             for (int i = 0; i < 16; i++)
             {
                 float z = 9f + i * 3.3f;
-                CreateFlower(-5.35f - (i % 3) * 0.35f, z, flowerMats[i % flowerMats.Length], matStem, matFlowerYellow);
-                CreateFlower(5.35f + ((i + 1) % 3) * 0.35f, z + 1.4f, flowerMats[(i + 2) % flowerMats.Length], matStem, matFlowerYellow);
+                CreateFlower(-5.35f - (i % 3) * 0.35f, z, flowerMats[i % flowerMats.Length], matStem, matFlowerYellow, true, 7.35f, 52.8f);
+                CreateFlower(5.35f + ((i + 1) % 3) * 0.35f, z + 1.4f, flowerMats[(i + 2) % flowerMats.Length], matStem, matFlowerYellow, true, 8.75f, 52.8f);
             }
             for (int i = 0; i < 8; i++)
             {
                 float z = -19f + i * 2.6f;
-                CreateFlower(-5.35f, z, flowerMats[i % flowerMats.Length], matStem, matFlowerYellow);
-                CreateFlower(5.35f, z + 1.2f, flowerMats[(i + 1) % flowerMats.Length], matStem, matFlowerYellow);
+                CreateFlower(-5.35f, z, flowerMats[i % flowerMats.Length], matStem, matFlowerYellow, false, -24f, 26f);
+                CreateFlower(5.35f, z + 1.2f, flowerMats[(i + 1) % flowerMats.Length], matStem, matFlowerYellow, false, -24f, 26f);
             }
 
-            // Near-road bushes rushing past for speed cues (seq 618).
+            // Near-road bushes rushing past for speed cues (seq 618), scrolling + recycling (seq 640 #1).
             for (int i = 0; i < 12; i++)
             {
                 float z = 6f + i * 4.7f;
-                CreateBush(-6.25f - (i % 2) * 0.35f, z, 1.0f + (i % 3) * 0.12f, matHillA, matHillB);
-                CreateBush(6.25f + ((i + 1) % 2) * 0.35f, z + 2.1f, 1.0f + ((i + 1) % 3) * 0.1f, matHillB, matHillA);
+                CreateBush(-6.25f - (i % 2) * 0.35f, z, 1.0f + (i % 3) * 0.12f, matHillA, matHillB, true, 3.65f, 56.4f);
+                CreateBush(6.25f + ((i + 1) % 2) * 0.35f, z + 2.1f, 1.0f + ((i + 1) % 3) * 0.1f, matHillB, matHillA, true, 5.75f, 56.4f);
             }
             for (int i = 0; i < 5; i++)
             {
-                CreateBush(-6.2f, -18f + i * 3f, 0.95f, matHillA, matHillB);
-                CreateBush(6.2f, -16.5f + i * 3f, 0.95f, matHillB, matHillA);
+                CreateBush(-6.2f, -18f + i * 3f, 0.95f, matHillA, matHillB, false, -24f, 20f);
+                CreateBush(6.2f, -16.5f + i * 3f, 0.95f, matHillB, matHillA, false, -24f, 20f);
             }
 
             // ---- camera
@@ -1106,6 +1151,25 @@ namespace NeonRunner.Editor
 
             ParticleSystem dustFx = CreateDustFx(playerGo.transform, sparkleTex);
 
+            // seq 645 / 841: translucent rainbow aura behind Kiki (fever gauge). The quad sits slightly ahead
+            // (+Z = farther from the chase camera) and its material uses renderQueue 2450 (opaque range, ZWrite off),
+            // so Kiki and every obstacle drawn later paint over it — it never hides obstacles ahead.
+            GameObject auraGo = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            auraGo.name = "FeverAura";
+            Collider auraCollider = auraGo.GetComponent<Collider>();
+            if (auraCollider != null)
+            {
+                UnityEngine.Object.DestroyImmediate(auraCollider);
+            }
+            auraGo.transform.SetParent(playerGo.transform, false);
+            auraGo.transform.localPosition = new Vector3(0f, 0.95f, 0.35f);
+            auraGo.transform.localRotation = Quaternion.identity;
+            auraGo.transform.localScale = new Vector3(2.6f, 2.6f, 1f);
+            MeshRenderer auraRenderer = auraGo.GetComponent<MeshRenderer>();
+            auraRenderer.sharedMaterial = matAura;
+            auraRenderer.shadowCastingMode = ShadowCastingMode.Off;
+            auraRenderer.receiveShadows = false;
+
             GameObject cameraControllerGo = cameraGo;
             CameraController cameraController = cameraControllerGo.AddComponent<CameraController>();
             SerializedObject cameraSo = new SerializedObject(cameraController);
@@ -1152,10 +1216,14 @@ namespace NeonRunner.Editor
             SetObject(playerSo, "crashEffect", crashFx);
             SetObject(playerSo, "dustEffect", dustFx);
             SetObject(playerSo, "cameraController", cameraController);
+            SetFloat(playerSo, "jumpVelocity", 10.6f);
+            SetFloat(playerSo, "jumpGravity", 30f);
+            SetFloat(playerSo, "jumpCooldown", 0.18f);
+            SetFloat(playerSo, "swipeUpThreshold", 0.055f);
             playerSo.ApplyModifiedPropertiesWithoutUndo();
 
             // ---- obstacle & coin prefabs + spawner
-            GameObject cratePrefab = CreateCratePrefab(matCrate);
+            GameObject cratePrefab = CreateCratePrefab(matCrate, matCrateWood);
             GameObject conePrefab = CreateConePrefab(matConeBlue, matConeBlueDark, matConeWhite);
             GameObject barricadePrefab = CreateBarricadePrefab(matBarricade, matLegDark);
             GameObject coinPrefab = CreateCoinPrefab(matGold, matGoldLight);
@@ -1202,7 +1270,13 @@ namespace NeonRunner.Editor
             SoundFx soundFx = gameManagerGo.AddComponent<SoundFx>();
             SerializedObject sfxSo = new SerializedObject(soundFx);
             SetFloat(sfxSo, "masterVolume", 0.8f);
+            SetFloat(sfxSo, "bgmMasterVolume", 0.55f);
             sfxSo.ApplyModifiedPropertiesWithoutUndo();
+
+            // SoundFx is created after the PlayerController; wire the jump/fever SFX reference now.
+            SerializedObject playerSfxSo = new SerializedObject(player);
+            SetObject(playerSfxSo, "soundFx", soundFx);
+            playerSfxSo.ApplyModifiedPropertiesWithoutUndo();
 
             GameManager gameManager = gameManagerGo.AddComponent<GameManager>();
             UiRefs ui = BuildUi(gameManager);
@@ -1213,6 +1287,18 @@ namespace NeonRunner.Editor
             SetObject(gmSo, "obstacleSpawner", spawner);
             SetObject(gmSo, "soundFx", soundFx);
             SetObject(gmSo, "coinSparkleFx", coinSparkle);
+            SetObject(gmSo, "feverAuraRenderer", auraRenderer);
+            SetObject(gmSo, "feverFill", ui.feverFill);
+            SetObject(gmSo, "feverText", ui.feverText);
+            SetObject(gmSo, "jumpHint", ui.jumpHint);
+            SetObject(gmSo, "jumpHintLabel", ui.jumpHintLabel);
+            SetFloat(gmSo, "feverCoinGain", 5.5f);
+            SetFloat(gmSo, "feverDodgeGain", 7f);
+            SetFloat(gmSo, "feverDuration", 8f);
+            SetFloat(gmSo, "feverSpeedBoost", 1.16f);
+            SetFloat(gmSo, "feverScoreMultiplier", 2f);
+            SetInt(gmSo, "feverCoinBonus", 50);
+            SetInt(gmSo, "feverDodgeBonus", 15);
             SetObject(gmSo, "scoreText", ui.scoreText);
             SetObject(gmSo, "bestScoreText", ui.bestScoreText);
             SetObject(gmSo, "coinText", ui.coinText);
@@ -1256,6 +1342,7 @@ namespace NeonRunner.Editor
             refs.kikiRoot = kikiRoot;
             refs.crashEffect = crashFx;
             refs.dustEffect = dustFx;
+            refs.menu = ui.menu;
             refs.idleClip = kiki.idleClip;
             refs.runClip = kiki.runClip;
             refs.painClip = kiki.painClip;
@@ -1329,7 +1416,8 @@ namespace NeonRunner.Editor
             root.AddComponent<BalloonBobber>();
         }
 
-        private static void AddCurveFollower(GameObject root, Vector3 logicalPosition, bool followCurveYaw = false)
+        private static void AddCurveFollower(GameObject root, Vector3 logicalPosition, bool followCurveYaw = false,
+            bool scrollWithWorld = false, float scrollFactor = 1f, float recycleMinZ = -26f, float recycleSpan = 104f)
         {
             CurveFollower follower = root.AddComponent<CurveFollower>();
             SerializedObject so = new SerializedObject(follower);
@@ -1343,10 +1431,30 @@ namespace NeonRunner.Editor
             {
                 yaw.boolValue = followCurveYaw;
             }
+            SerializedProperty scroll = so.FindProperty("scrollWithWorld");
+            if (scroll != null)
+            {
+                scroll.boolValue = scrollWithWorld;
+            }
+            SerializedProperty factor = so.FindProperty("scrollFactor");
+            if (factor != null)
+            {
+                factor.floatValue = scrollFactor;
+            }
+            SerializedProperty minZ = so.FindProperty("recycleMinZ");
+            if (minZ != null)
+            {
+                minZ.floatValue = recycleMinZ;
+            }
+            SerializedProperty span = so.FindProperty("recycleSpan");
+            if (span != null)
+            {
+                span.floatValue = recycleSpan;
+            }
             so.ApplyModifiedPropertiesWithoutUndo();
         }
 
-        private static void CreateBlossomTree(float x, float z, float scale, Material trunk, Material pinkA, Material pinkB)
+        private static void CreateBlossomTree(float x, float z, float scale, Material trunk, Material pinkA, Material pinkB, bool scroll = true)
         {
             GameObject root = new GameObject("CherryBlossomTree");
             Vector3 logical = new Vector3(x, 0f, z);
@@ -1357,10 +1465,10 @@ namespace NeonRunner.Editor
             AddSphere(root.transform, "CrownB", new Vector3(-1.0f, 2.7f, 0.2f), new Vector3(1.7f, 1.5f, 1.6f), pinkB, false);
             AddSphere(root.transform, "CrownC", new Vector3(1.0f, 2.8f, -0.2f), new Vector3(1.8f, 1.5f, 1.6f), pinkA, false);
             AddSphere(root.transform, "CrownD", new Vector3(0.1f, 3.9f, 0f), new Vector3(1.5f, 1.3f, 1.4f), pinkB, false);
-            AddCurveFollower(root, logical);
+            AddCurveFollower(root, logical, false, scroll, 1f, -26f, 104f);
         }
 
-        private static void CreateFence(float x, float zStart, float zEnd, Material white)
+        private static void CreateFence(float x, float zStart, float zEnd, Material white, bool scroll = true)
         {
             float total = zEnd - zStart;
             int segmentCount = Mathf.Max(1, Mathf.RoundToInt(total / 4.2f));
@@ -1379,11 +1487,13 @@ namespace NeonRunner.Editor
                     float localZ = Mathf.Lerp(-step * 0.5f + 0.45f, step * 0.5f - 0.45f, p / 3f);
                     AddBox(seg.transform, "Picket", new Vector3(0f, 0.42f, localZ), new Vector3(0.15f, 0.8f, 0.07f), white, false);
                 }
-                AddCurveFollower(seg, logical);
+                // Seamless recycling: wrapping by the whole fence length lands on the next free slot.
+                AddCurveFollower(seg, logical, false, scroll, 1f, zStart - step * 0.5f, total);
             }
         }
 
-        private static void CreateFlower(float x, float z, Material petal, Material stem, Material center)
+        private static void CreateFlower(float x, float z, Material petal, Material stem, Material center,
+            bool scroll = true, float recycleMinZ = -10f, float recycleSpan = 50f)
         {
             GameObject root = new GameObject("Flower");
             Vector3 logical = new Vector3(x, 0f, z);
@@ -1391,10 +1501,11 @@ namespace NeonRunner.Editor
             AddCylinder(root.transform, "Stem", new Vector3(0f, 0.22f, 0f), new Vector3(0.06f, 0.22f, 0.06f), stem, false);
             AddSphere(root.transform, "Petal", new Vector3(0f, 0.5f, 0f), new Vector3(0.32f, 0.26f, 0.32f), petal, false);
             AddSphere(root.transform, "Center", new Vector3(0f, 0.56f, 0f), new Vector3(0.13f, 0.11f, 0.13f), center, false);
-            AddCurveFollower(root, logical);
+            AddCurveFollower(root, logical, false, scroll, 1f, recycleMinZ, recycleSpan);
         }
 
-        private static void CreateBush(float x, float z, float scale, Material greenA, Material greenB)
+        private static void CreateBush(float x, float z, float scale, Material greenA, Material greenB,
+            bool scroll = true, float recycleMinZ = -6f, float recycleSpan = 56f)
         {
             GameObject root = new GameObject("Bush");
             Vector3 logical = new Vector3(x, 0f, z);
@@ -1402,7 +1513,7 @@ namespace NeonRunner.Editor
             root.transform.localScale = Vector3.one * scale;
             AddSphere(root.transform, "Body", new Vector3(0f, 0.34f, 0f), new Vector3(1.05f, 0.72f, 0.95f), greenA, false);
             AddSphere(root.transform, "Top", new Vector3(0.24f, 0.56f, 0.1f), new Vector3(0.66f, 0.52f, 0.62f), greenB, false);
-            AddCurveFollower(root, logical);
+            AddCurveFollower(root, logical, false, scroll, 1f, recycleMinZ, recycleSpan);
         }
 
         private static void CreateWindmill(Vector3 position, Material wall, Material roof, Material blades, Material hub)
@@ -1427,7 +1538,8 @@ namespace NeonRunner.Editor
             }
             AddSphere(hubRoot, "Hub", new Vector3(0f, 0f, -0.08f), new Vector3(0.55f, 0.55f, 0.4f), hub, false);
             hubRoot.gameObject.AddComponent<WindmillSpinner>();
-            AddCurveFollower(root, position, true);
+            // Far scenery: slow parallax drift (seq 640 #1).
+            AddCurveFollower(root, position, true, true, 0.15f, -80f, 260f);
         }
 
         private static void CreateCastle(Material wall, Material roof, Material gate)
@@ -1447,7 +1559,7 @@ namespace NeonRunner.Editor
                 AddCylinder(root.transform, "Tower" + i, new Vector3(towerX[i], 5.2f, towerZ[i]), new Vector3(2.6f, 5.2f, 2.6f), wall, false);
                 CreateConeObject(root.transform, "TowerRoof" + i, new Vector3(towerX[i], 11.4f, towerZ[i]), new Vector3(3.3f, 2.8f, 3.3f), roof, false);
             }
-            AddCurveFollower(root, logical, true);
+            AddCurveFollower(root, logical, true, true, 0.15f, -80f, 260f);
         }
 
         // ------------------------------------------------------------------ curved track mesh helpers (seq 618)
@@ -1514,6 +1626,39 @@ namespace NeonRunner.Editor
             renderer.receiveShadows = true;
             go.AddComponent<CurvedGridMesh>();
             return go;
+        }
+
+        /// <summary>Unit quad facing -Z with upright UVs (v=1 at the top) used for the crate face (seq 640 #2).</summary>
+        private static Mesh CreateQuadMeshAsset(string assetName)
+        {
+            string path = MeshesFolder + "/" + assetName + ".asset";
+            Mesh existing = AssetDatabase.LoadAssetAtPath<Mesh>(path);
+            if (existing != null)
+            {
+                AssetDatabase.DeleteAsset(path);
+            }
+            Mesh mesh = new Mesh();
+            mesh.name = assetName;
+            mesh.vertices = new Vector3[]
+            {
+                new Vector3(-0.5f, -0.5f, 0f),
+                new Vector3(0.5f, -0.5f, 0f),
+                new Vector3(-0.5f, 0.5f, 0f),
+                new Vector3(0.5f, 0.5f, 0f)
+            };
+            mesh.uv = new Vector2[]
+            {
+                new Vector2(0f, 0f),
+                new Vector2(1f, 0f),
+                new Vector2(0f, 1f),
+                new Vector2(1f, 1f)
+            };
+            // Viewed from -Z (camera looking +Z): +X is right, +Y is up -> BL, TL, BR / TL, TR, BR is clockwise.
+            mesh.triangles = new int[] { 0, 2, 1, 2, 3, 1 };
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            AssetDatabase.CreateAsset(mesh, path);
+            return mesh;
         }
 
         private static void AttachRoadScroller(GameObject target, float metresPerTile)
@@ -1689,6 +1834,48 @@ namespace NeonRunner.Editor
             EditorUtility.SetDirty(mat);
         }
 
+        /// <summary>
+        /// Translucent rainbow aura material (seq 645 #9 / seq 841): alpha blended, ZWrite off, but
+        /// renderQueue 2450 (inside URP's opaque range) so the aura is drawn with the opaque geometry and
+        /// objects drawn later (Kiki, far obstacles) still paint over it — it never hides obstacles ahead.
+        /// </summary>
+        private static Material CreateAuraMaterial(string fileName, Texture texture)
+        {
+            string path = MaterialsFolder + "/" + fileName + ".mat";
+            Shader shader = Shader.Find("Universal Render Pipeline/Unlit");
+            if (shader == null)
+            {
+                shader = Shader.Find("Unlit/Transparent");
+            }
+            Material mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (mat == null)
+            {
+                mat = new Material(shader);
+                AssetDatabase.CreateAsset(mat, path);
+            }
+            else
+            {
+                mat.shader = shader;
+            }
+            if (texture != null)
+            {
+                mat.SetTexture("_BaseMap", texture);
+            }
+            mat.SetColor("_BaseColor", new Color(1f, 1f, 1f, 0.42f));
+            mat.SetFloat("_Surface", 1f);
+            mat.SetFloat("_Blend", 0f);
+            mat.SetOverrideTag("RenderType", "Transparent");
+            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            mat.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
+            mat.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
+            mat.SetInt("_ZWrite", 0);
+            mat.SetInt("_ZTest", (int)CompareFunction.LessEqual);
+            mat.SetFloat("_Cull", 0f);
+            mat.renderQueue = 2450;
+            EditorUtility.SetDirty(mat);
+            return mat;
+        }
+
         /// <summary>Running dust puffs kicked up under Kiki's feet (seq 618). Loop + rate controlled by PlayerController.</summary>
         private static ParticleSystem CreateDustFx(Transform playerRoot, Texture2D sparkleTex)
         {
@@ -1756,16 +1943,30 @@ namespace NeonRunner.Editor
             return prefab;
         }
 
-        private static GameObject CreateCratePrefab(Material crateMat)
+        private static GameObject CreateCratePrefab(Material crateMat, Material woodMat)
         {
             GameObject root = new GameObject("ObstacleCrate");
             ObstacleMover mover = root.AddComponent<ObstacleMover>();
             SerializedObject so = new SerializedObject(mover);
             SetFloat(so, "halfWidth", 0.56f);
             SetFloat(so, "halfDepth", 0.46f);
+            SetFloat(so, "height", 1.12f);
             so.ApplyModifiedPropertiesWithoutUndo();
 
-            AddBox(root.transform, "Visual", new Vector3(0f, 0.56f, 0f), new Vector3(1.12f, 1.12f, 1.0f), crateMat, false);
+            // Plain wood box + dedicated front quad (seq 640 #2): the built-in cube's -Z face showed the
+            // crate face texture upside-down, so the face is drawn on an explicit quad with upright UVs.
+            AddBox(root.transform, "Visual", new Vector3(0f, 0.56f, 0f), new Vector3(1.12f, 1.12f, 1.0f), woodMat, false);
+            GameObject face = new GameObject("FaceQuad");
+            face.transform.SetParent(root.transform, false);
+            face.transform.localPosition = new Vector3(0f, 0.56f, -0.503f);
+            face.transform.localRotation = Quaternion.identity;
+            face.transform.localScale = new Vector3(1.08f, 1.08f, 1f);
+            MeshFilter faceFilter = face.AddComponent<MeshFilter>();
+            faceFilter.sharedMesh = CreateQuadMeshAsset("CrateFaceQuad");
+            MeshRenderer faceRenderer = face.AddComponent<MeshRenderer>();
+            faceRenderer.sharedMaterial = crateMat;
+            faceRenderer.shadowCastingMode = ShadowCastingMode.Off;
+            faceRenderer.receiveShadows = true;
             return SavePrefab(root, PrefabsFolder + "/ObstacleCrate.prefab");
         }
 
@@ -1776,6 +1977,7 @@ namespace NeonRunner.Editor
             SerializedObject so = new SerializedObject(mover);
             SetFloat(so, "halfWidth", 0.42f);
             SetFloat(so, "halfDepth", 0.42f);
+            SetFloat(so, "height", 1.18f);
             so.ApplyModifiedPropertiesWithoutUndo();
 
             AddBox(root.transform, "Base", new Vector3(0f, 0.05f, 0f), new Vector3(0.80f, 0.10f, 0.80f), blueDark, false);
@@ -1791,6 +1993,7 @@ namespace NeonRunner.Editor
             SerializedObject so = new SerializedObject(mover);
             SetFloat(so, "halfWidth", 0.84f);
             SetFloat(so, "halfDepth", 0.30f);
+            SetFloat(so, "height", 1.05f);
             so.ApplyModifiedPropertiesWithoutUndo();
 
             AddBox(root.transform, "LegL", new Vector3(-0.64f, 0.42f, 0f), new Vector3(0.11f, 0.84f, 0.11f), leg, false);
@@ -1831,6 +2034,10 @@ namespace NeonRunner.Editor
             Sprite ribbonSprite = AssetDatabase.LoadAssetAtPath<Sprite>(TexturesFolder + "/RibbonPill.png");
             Sprite circleSprite = AssetDatabase.LoadAssetAtPath<Sprite>(TexturesFolder + "/CircleButton.png");
             Sprite playSprite = AssetDatabase.LoadAssetAtPath<Sprite>(TexturesFolder + "/PlayTriangle.png");
+            Sprite cardSprite = AssetDatabase.LoadAssetAtPath<Sprite>(TexturesFolder + "/WhiteCard.png");
+            Sprite roundSprite = AssetDatabase.LoadAssetAtPath<Sprite>(TexturesFolder + "/WhiteRoundRect.png");
+            Sprite rainbowSprite = AssetDatabase.LoadAssetAtPath<Sprite>(TexturesFolder + "/RainbowBar.png");
+            Sprite solidCircleSprite = AssetDatabase.LoadAssetAtPath<Sprite>(TexturesFolder + "/SolidCircle.png");
 
             GameObject canvasGo = new GameObject("Canvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
             Canvas canvas = canvasGo.GetComponent<Canvas>();
@@ -1846,59 +2053,51 @@ namespace NeonRunner.Editor
 
             new GameObject("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
 
-            Color white = new Color(1f, 1f, 1f, 1f);
+            // Settings / leaderboard controller lives on the Canvas and finds its widgets by name.
+            MenuController menu = canvasGo.AddComponent<MenuController>();
+            ui.menu = menu;
 
-            // --- HUD root (always visible) ---
-            RectTransform hud = CreateUiRect("HUD", canvasGo.transform, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            Color white = new Color(1f, 1f, 1f, 1f);
+            Color darkInk = new Color(0.36f, 0.25f, 0.33f, 1f);
+            Color pinkInk = new Color(0.93f, 0.30f, 0.55f, 1f);
+            Color softInk = new Color(0.52f, 0.44f, 0.50f, 1f);
+            Color mintTint = new Color(0.60f, 0.93f, 0.82f, 1f);
+            Color goldColor = new Color(1f, 0.84f, 0.35f, 1f);
+            Color silverColor = new Color(0.78f, 0.83f, 0.90f, 1f);
+            Color bronzeColor = new Color(0.90f, 0.65f, 0.45f, 1f);
+
+            // Every HUD/panel lives inside a Screen.safeArea container (androidRenderOutsideSafeArea = 1, seq 640 #2).
+            RectTransform safeRoot = CreateUiRect("SafeArea", canvasGo.transform, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            safeRoot.gameObject.AddComponent<SafeAreaFitter>();
+
+            // ================================================================ HUD
+            RectTransform hud = CreateUiRect("HUD", safeRoot, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
 
             // Top-left: coin icon + count
-            RectTransform coinIconRt = CreateUiRect("CoinIcon", hud, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(34f, -34f), new Vector2(82f, 82f));
+            RectTransform coinIconRt = CreateUiRect("CoinIcon", hud, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -22f), new Vector2(64f, 64f));
             Image coinIcon = coinIconRt.gameObject.AddComponent<Image>();
             coinIcon.sprite = coinSprite;
             coinIcon.preserveAspect = true;
             coinIcon.raycastTarget = false;
 
-            RectTransform coinTextRt = CreateUiRect("CoinText", hud, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(126f, -42f), new Vector2(260f, 70f));
-            ui.coinText = CreateText(coinTextRt, "0", font, 68, TextAnchor.MiddleLeft, white, true, true);
+            RectTransform coinTextRt = CreateUiRect("CoinText", hud, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(96f, -26f), new Vector2(140f, 56f));
+            ui.coinText = CreateText(coinTextRt, "0", font, 52, TextAnchor.MiddleLeft, white, true, true);
 
-            // Hearts x3 underneath coin count
-            ui.heartIcons = new Image[3];
-            for (int i = 0; i < 3; i++)
-            {
-                RectTransform heartRt = CreateUiRect("Heart" + i, hud, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(34f + i * 76f, -126f), new Vector2(68f, 68f));
-                Image heart = heartRt.gameObject.AddComponent<Image>();
-                heart.sprite = heartSprite;
-                heart.preserveAspect = true;
-                heart.raycastTarget = false;
-                heart.color = white;
-                ui.heartIcons[i] = heart;
-            }
-
-            // Top-center: "점수" label + huge score number + best ribbon (hidden on GameOver to keep Kiki's face clear)
+            // Top-center: score card ("점수" + number in a white rounded card, clear of the hearts)
             RectTransform hudScores = CreateUiRect("HUDScores", hud, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
             ui.hudScores = hudScores.gameObject;
-            RectTransform scoreLabelRt = CreateUiRect("ScoreLabel", hudScores, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -18f), new Vector2(360f, 64f));
-            CreateText(scoreLabelRt, "점수", font, 58, TextAnchor.MiddleCenter, white, true, true);
-
-            RectTransform scoreRt = CreateUiRect("ScoreText", hudScores, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -78f), new Vector2(1040f, 300f));
-            ui.scoreText = CreateText(scoreRt, "0", font, 300, TextAnchor.MiddleCenter, white, true, true);
+            RectTransform scoreCardRt = CreateUiRect("ScoreCard", hudScores, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -12f), new Vector2(330f, 146f));
+            CreatePanelImage(scoreCardRt, cardSprite, new Color(1f, 1f, 1f, 0.94f), true);
+            RectTransform scoreLabelRt = CreateUiRect("ScoreLabel", scoreCardRt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -8f), new Vector2(260f, 38f));
+            CreateText(scoreLabelRt, "점수", font, 32, TextAnchor.MiddleCenter, softInk, true, false);
+            RectTransform scoreRt = CreateUiRect("ScoreText", scoreCardRt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -40f), new Vector2(300f, 96f));
+            ui.scoreText = CreateText(scoreRt, "0", font, 84, TextAnchor.MiddleCenter, pinkInk, true, false);
             ui.scoreText.resizeTextForBestFit = true;
-            ui.scoreText.resizeTextMinSize = 120;
-            ui.scoreText.resizeTextMaxSize = 300;
-            Outline scoreOutline = scoreRt.gameObject.AddComponent<Outline>();
-            scoreOutline.effectColor = new Color(0.95f, 0.42f, 0.62f, 0.85f);
-            scoreOutline.effectDistance = new Vector2(4f, -4f);
-
-            RectTransform ribbonRt = CreateUiRect("BestRibbon", hudScores, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -392f), new Vector2(420f, 84f));
-            Image ribbon = ribbonRt.gameObject.AddComponent<Image>();
-            ribbon.sprite = ribbonSprite;
-            ribbon.type = Image.Type.Sliced;
-            ribbon.raycastTarget = false;
-            RectTransform bestTextRt = CreateUiRect("BestScoreText", ribbonRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
-            ui.bestScoreText = CreateText(bestTextRt, "최고 0", font, 50, TextAnchor.MiddleCenter, white, true, true);
+            ui.scoreText.resizeTextMinSize = 44;
+            ui.scoreText.resizeTextMaxSize = 84;
 
             // Top-right: pause button
-            RectTransform pauseRt = CreateUiRect("PauseButton", hud, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-34f, -34f), new Vector2(116f, 116f));
+            RectTransform pauseRt = CreateUiRect("PauseButton", hud, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-22f, -18f), new Vector2(92f, 92f));
             Image pauseImage = pauseRt.gameObject.AddComponent<Image>();
             pauseImage.sprite = circleSprite;
             pauseImage.preserveAspect = true;
@@ -1907,13 +2106,75 @@ namespace NeonRunner.Editor
             ConfigureButtonColors(pauseButton);
             UnityEventTools.AddPersistentListener(pauseButton.onClick, new UnityEngine.Events.UnityAction(gameManager.OnPausePressed));
             ui.pauseButton = pauseButton;
-            RectTransform bar1 = CreateUiRect("Bar1", pauseRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-15f, 0f), new Vector2(15f, 48f));
+            RectTransform bar1 = CreateUiRect("Bar1", pauseRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-12f, 0f), new Vector2(13f, 42f));
             CreateSolidImage(bar1, new Color32(255, 143, 184, 255));
-            RectTransform bar2 = CreateUiRect("Bar2", pauseRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(15f, 0f), new Vector2(15f, 48f));
+            RectTransform bar2 = CreateUiRect("Bar2", pauseRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(12f, 0f), new Vector2(13f, 42f));
             CreateSolidImage(bar2, new Color32(255, 143, 184, 255));
 
-            // --- ReadyPanel (bottom big start button) ---
-            RectTransform readyRt = CreateUiRect("ReadyPanel", canvasGo.transform, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            // Hearts x3 underneath the coin count
+            ui.heartIcons = new Image[3];
+            for (int i = 0; i < 3; i++)
+            {
+                RectTransform heartRt = CreateUiRect("Heart" + i, hud, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f + i * 62f, -98f), new Vector2(56f, 56f));
+                Image heart = heartRt.gameObject.AddComponent<Image>();
+                heart.sprite = heartSprite;
+                heart.preserveAspect = true;
+                heart.raycastTarget = false;
+                heart.color = white;
+                ui.heartIcons[i] = heart;
+            }
+
+            // Best-score ribbon underneath the pause button (top-right)
+            RectTransform ribbonRt = CreateUiRect("BestRibbon", hud, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-22f, -116f), new Vector2(236f, 58f));
+            Image ribbon = ribbonRt.gameObject.AddComponent<Image>();
+            ribbon.sprite = ribbonSprite;
+            ribbon.type = Image.Type.Sliced;
+            ribbon.raycastTarget = false;
+            RectTransform bestTextRt = CreateUiRect("BestScoreText", ribbonRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            ui.bestScoreText = CreateText(bestTextRt, "최고 0", font, 34, TextAnchor.MiddleCenter, white, true, true);
+
+            // Fever gauge row: label + rainbow fill bar + percentage
+            RectTransform feverLabelRt = CreateUiRect("FeverLabel", hud, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -174f), new Vector2(96f, 44f));
+            CreateText(feverLabelRt, "피버", font, 38, TextAnchor.MiddleLeft, pinkInk, true, true);
+            RectTransform feverBarRt = CreateUiRect("FeverBar", hud, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(112f, -178f), new Vector2(636f, 34f));
+            CreatePanelImage(feverBarRt, roundSprite, new Color(1f, 1f, 1f, 0.95f), true);
+            RectTransform feverFillRt = CreateUiRect("FeverBarFill", feverBarRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            feverFillRt.offsetMin = new Vector2(4f, 4f);
+            feverFillRt.offsetMax = new Vector2(-4f, -4f);
+            Image feverFill = feverFillRt.gameObject.AddComponent<Image>();
+            feverFill.sprite = rainbowSprite;
+            feverFill.type = Image.Type.Filled;
+            feverFill.fillMethod = Image.FillMethod.Horizontal;
+            feverFill.fillOrigin = 0;
+            feverFill.fillAmount = 0f;
+            feverFill.raycastTarget = false;
+            ui.feverFill = feverFill;
+            RectTransform feverTextRt = CreateUiRect("FeverText", hud, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(760f, -174f), new Vector2(130f, 44f));
+            ui.feverText = CreateText(feverTextRt, "0%", font, 38, TextAnchor.MiddleLeft, pinkInk, true, true);
+
+            // Bottom jump hint (visual hint only — not a button; the label swaps with the jump setting)
+            RectTransform hintRt = CreateUiRect("JumpHint", safeRoot, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 44f), new Vector2(460f, 250f));
+            ui.jumpHint = hintRt.gameObject;
+            RectTransform hintCircleRt = CreateUiRect("HintCircle", hintRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 132f), new Vector2(104f, 104f));
+            Image hintCircle = hintCircleRt.gameObject.AddComponent<Image>();
+            hintCircle.sprite = solidCircleSprite;
+            hintCircle.color = new Color(1f, 1f, 1f, 0.22f);
+            hintCircle.raycastTarget = false;
+            RectTransform arrowStem = CreateUiRect("ArrowStem", hintCircleRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -8f), new Vector2(12f, 40f));
+            CreateSolidImage(arrowStem, new Color(1f, 1f, 1f, 0.85f));
+            RectTransform arrowLeft = CreateUiRect("ArrowHeadL", hintCircleRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-9f, 12f), new Vector2(12f, 28f));
+            arrowLeft.localRotation = Quaternion.Euler(0f, 0f, -45f);
+            CreateSolidImage(arrowLeft, new Color(1f, 1f, 1f, 0.85f));
+            RectTransform arrowRight = CreateUiRect("ArrowHeadR", hintCircleRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(9f, 12f), new Vector2(12f, 28f));
+            arrowRight.localRotation = Quaternion.Euler(0f, 0f, 45f);
+            CreateSolidImage(arrowRight, new Color(1f, 1f, 1f, 0.85f));
+            RectTransform jumpLabelRt = CreateUiRect("JumpTitle", hintRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 70f), new Vector2(300f, 54f));
+            CreateText(jumpLabelRt, "점프", font, 44, TextAnchor.MiddleCenter, new Color(1f, 1f, 1f, 0.95f), true, true);
+            RectTransform jumpSubRt = CreateUiRect("JumpHowTo", hintRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 22f), new Vector2(440f, 46f));
+            ui.jumpHintLabel = CreateText(jumpSubRt, "위로 스와이프", font, 36, TextAnchor.MiddleCenter, new Color(1f, 1f, 1f, 0.95f), true, true);
+
+            // ================================================================ ReadyPanel
+            RectTransform readyRt = CreateUiRect("ReadyPanel", safeRoot, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
             ui.readyPanel = readyRt.gameObject;
 
             RectTransform startRt = CreateUiRect("StartButton", readyRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 132f), new Vector2(800f, 210f));
@@ -1932,8 +2193,19 @@ namespace NeonRunner.Editor
             startOutline.effectColor = new Color(0.86f, 0.42f, 0.58f, 0.9f);
             startOutline.effectDistance = new Vector2(3f, -3f);
 
-            // --- PausePanel ---
-            RectTransform pausePanelRt = CreateUiRect("PausePanel", canvasGo.transform, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            // Title-menu entries: 설정 / 순위 (top-right, under the best ribbon)
+            RectTransform readySettingsRt = CreateUiRect("ReadySettingsButton", readyRt, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-22f, -186f), new Vector2(180f, 68f));
+            CreateFlatButton(readySettingsRt, roundSprite, new Color(1f, 1f, 1f, 0.94f), new UnityEngine.Events.UnityAction(menu.OnOpenSettings));
+            RectTransform readySettingsLabelRt = CreateUiRect("Label", readySettingsRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreateText(readySettingsLabelRt, "설정", font, 38, TextAnchor.MiddleCenter, darkInk, true, false);
+
+            RectTransform readyBoardRt = CreateUiRect("ReadyBoardButton", readyRt, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-22f, -262f), new Vector2(180f, 68f));
+            CreateFlatButton(readyBoardRt, roundSprite, mintTint, new UnityEngine.Events.UnityAction(menu.OnOpenLeaderboard));
+            RectTransform readyBoardLabelRt = CreateUiRect("Label", readyBoardRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreateText(readyBoardLabelRt, "순위", font, 38, TextAnchor.MiddleCenter, new Color(0.05f, 0.40f, 0.33f, 1f), true, false);
+
+            // ================================================================ PausePanel
+            RectTransform pausePanelRt = CreateUiRect("PausePanel", safeRoot, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
             ui.pausePanel = pausePanelRt.gameObject;
             Image pauseDim = pausePanelRt.gameObject.AddComponent<Image>();
             pauseDim.color = new Color(0.20f, 0.13f, 0.28f, 0.62f);
@@ -1942,41 +2214,464 @@ namespace NeonRunner.Editor
             Text pauseTitle = CreateText(pauseTitleRt, "일시정지", font, 132, TextAnchor.MiddleCenter, white, true, true);
             pauseTitle.gameObject.AddComponent<Outline>().effectColor = new Color(0.95f, 0.42f, 0.62f, 0.9f);
 
-            RectTransform resumeRt = CreateUiRect("ResumeButton", pausePanelRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -130f), new Vector2(620f, 176f));
+            RectTransform resumeRt = CreateUiRect("ResumeButton", pausePanelRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -110f), new Vector2(620f, 176f));
             Button resumeButton = CreateSpriteButton(resumeRt, buttonSprite, true, new UnityEngine.Events.UnityAction(gameManager.OnResumePressed));
             ui.resumeButton = resumeButton;
             RectTransform resumeLabelRt = CreateUiRect("Label", resumeRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
             CreateText(resumeLabelRt, "계속하기", font, 78, TextAnchor.MiddleCenter, white, true, true);
 
-            // --- GameOverPanel: light dim + bottom info so Kiki's face stays visible in the front camera (seq 617)
-            RectTransform overRt = CreateUiRect("GameOverPanel", canvasGo.transform, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            RectTransform pauseSettingsRt = CreateUiRect("PauseSettingsButton", pausePanelRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -310f), new Vector2(420f, 130f));
+            CreateFlatButton(pauseSettingsRt, roundSprite, new Color(1f, 1f, 1f, 0.95f), new UnityEngine.Events.UnityAction(menu.OnOpenSettings));
+            RectTransform pauseSettingsLabelRt = CreateUiRect("Label", pauseSettingsRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreateText(pauseSettingsLabelRt, "설정", font, 64, TextAnchor.MiddleCenter, darkInk, true, false);
+
+            // ================================================================ GameOverPanel
+            RectTransform overRt = CreateUiRect("GameOverPanel", safeRoot, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
             ui.gameOverPanel = overRt.gameObject;
             Image overDim = overRt.gameObject.AddComponent<Image>();
-            overDim.color = new Color(0.20f, 0.13f, 0.28f, 0.20f);
+            overDim.color = new Color(0.20f, 0.13f, 0.28f, 0.16f);
 
-            RectTransform overTitleRt = CreateUiRect("Title", overRt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -150f), new Vector2(900f, 190f));
-            Text overTitle = CreateText(overTitleRt, "게임 오버", font, 132, TextAnchor.MiddleCenter, white, true, true);
+            RectTransform overTitleRt = CreateUiRect("Title", overRt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -110f), new Vector2(900f, 190f));
+            Text overTitle = CreateText(overTitleRt, "게임 오버", font, 128, TextAnchor.MiddleCenter, white, true, true);
             overTitle.gameObject.AddComponent<Outline>().effectColor = new Color(0.95f, 0.42f, 0.62f, 0.9f);
 
-            RectTransform finalScoreRt = CreateUiRect("FinalScoreText", overRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 600f), new Vector2(900f, 130f));
-            ui.finalScoreText = CreateText(finalScoreRt, "점수 0", font, 92, TextAnchor.MiddleCenter, white, true, true);
+            // Result card keeps score/best text off Kiki's belly (seq 640 #2).
+            RectTransform resultCardRt = CreateUiRect("ResultCard", overRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 478f), new Vector2(780f, 246f));
+            CreatePanelImage(resultCardRt, cardSprite, new Color(1f, 1f, 1f, 0.93f), true);
+            RectTransform finalScoreRt = CreateUiRect("FinalScoreText", resultCardRt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -26f), new Vector2(740f, 110f));
+            ui.finalScoreText = CreateText(finalScoreRt, "점수 0", font, 84, TextAnchor.MiddleCenter, pinkInk, true, false);
+            RectTransform finalBestRt = CreateUiRect("FinalBestText", resultCardRt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -146f), new Vector2(740f, 76f));
+            ui.finalBestText = CreateText(finalBestRt, "최고 0", font, 52, TextAnchor.MiddleCenter, darkInk, true, false);
 
-            RectTransform finalBestRt = CreateUiRect("FinalBestText", overRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 505f), new Vector2(900f, 96f));
-            ui.finalBestText = CreateText(finalBestRt, "최고 0", font, 62, TextAnchor.MiddleCenter, new Color(1f, 0.88f, 0.94f, 1f), true, true);
+            RectTransform registerRt = CreateUiRect("RegisterButton", overRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 300f), new Vector2(640f, 138f));
+            Button registerButton = CreateSpriteButton(registerRt, buttonSprite, true, new UnityEngine.Events.UnityAction(menu.OnSubmitScorePressed));
+            RectTransform registerLabelRt = CreateUiRect("Label", registerRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreateText(registerLabelRt, "내 점수 등록", font, 72, TextAnchor.MiddleCenter, white, true, true);
 
-            RectTransform restartRt = CreateUiRect("RestartButton", overRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 150f), new Vector2(640f, 184f));
+            RectTransform restartRt = CreateUiRect("RestartButton", overRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(-168f, 160f), new Vector2(336f, 112f));
             Button restartButton = CreateSpriteButton(restartRt, buttonSprite, true, new UnityEngine.Events.UnityAction(gameManager.OnRestartPressed));
             ui.restartButton = restartButton;
             RectTransform restartLabelRt = CreateUiRect("Label", restartRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
-            CreateText(restartLabelRt, "다시 시작", font, 80, TextAnchor.MiddleCenter, white, true, true);
+            CreateText(restartLabelRt, "다시 시작", font, 56, TextAnchor.MiddleCenter, white, true, true);
+
+            RectTransform overBoardRt = CreateUiRect("GameOverBoardButton", overRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(168f, 160f), new Vector2(336f, 112f));
+            CreateFlatButton(overBoardRt, roundSprite, mintTint, new UnityEngine.Events.UnityAction(menu.OnOpenLeaderboard));
+            RectTransform overBoardLabelRt = CreateUiRect("Label", overBoardRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreateText(overBoardLabelRt, "순위 보기", font, 56, TextAnchor.MiddleCenter, new Color(0.05f, 0.40f, 0.33f, 1f), true, false);
+
+            RectTransform gameOverStatusRt = CreateUiRect("GameOverStatusText", overRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 60f), new Vector2(980f, 56f));
+            CreateText(gameOverStatusRt, "", font, 34, TextAnchor.MiddleCenter, new Color(1f, 0.96f, 0.98f, 1f), true, true);
+
+            // ================================================================ SettingsPanel (seq 645 #8 + seq 841)
+            RectTransform settingsRt = CreateUiRect("SettingsPanel", safeRoot, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            Image settingsDim = settingsRt.gameObject.AddComponent<Image>();
+            settingsDim.color = new Color(0.20f, 0.13f, 0.28f, 0.55f);
+
+            RectTransform settingsCard = CreateUiRect("SettingsCard", settingsRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 10f), new Vector2(940f, 1180f));
+            CreatePanelImage(settingsCard, cardSprite, new Color(1f, 0.985f, 0.99f, 0.99f), true);
+
+            RectTransform sTitleRt = CreateUiRect("Title", settingsCard, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(48f, -34f), new Vector2(420f, 96f));
+            CreateText(sTitleRt, "설정", font, 76, TextAnchor.MiddleLeft, pinkInk, true, false);
+
+            CreateCloseButton(settingsCard, "SettingsCloseButton", new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-30f, -30f), new Vector2(84f, 84f), circleSprite, new UnityEngine.Events.UnityAction(menu.OnCloseSettings));
+
+            // BGM row
+            RectTransform bgmLabelRt = CreateUiRect("BgmLabel", settingsCard, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(48f, -146f), new Vector2(160f, 62f));
+            CreateText(bgmLabelRt, "BGM", font, 52, TextAnchor.MiddleLeft, darkInk, true, false);
+            RectTransform bgmSubRt = CreateUiRect("BgmSub", settingsCard, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(196f, -158f), new Vector2(300f, 46f));
+            CreateText(bgmSubRt, "배경음악", font, 34, TextAnchor.MiddleLeft, softInk, false, false);
+            CreateToggle(settingsCard, "SettingBgmToggle", new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-48f, -144f), new Vector2(132f, 72f), roundSprite, circleSprite, new UnityEngine.Events.UnityAction(menu.OnBgmToggle));
+            CreateSlider(settingsCard, "SettingBgmSlider", new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(48f, -222f), new Vector2(844f, 38f), roundSprite, circleSprite, new UnityEngine.Events.UnityAction<float>(menu.OnBgmSliderChanged));
+
+            // SFX row
+            RectTransform sfxLabelRt = CreateUiRect("SfxLabel", settingsCard, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(48f, -290f), new Vector2(200f, 62f));
+            CreateText(sfxLabelRt, "효과음", font, 52, TextAnchor.MiddleLeft, darkInk, true, false);
+            RectTransform sfxSubRt = CreateUiRect("SfxSub", settingsCard, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(216f, -302f), new Vector2(160f, 46f));
+            CreateText(sfxSubRt, "SFX", font, 34, TextAnchor.MiddleLeft, softInk, false, false);
+            CreateToggle(settingsCard, "SettingSfxToggle", new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-48f, -288f), new Vector2(132f, 72f), roundSprite, circleSprite, new UnityEngine.Events.UnityAction(menu.OnSfxToggle));
+            CreateSlider(settingsCard, "SettingSfxSlider", new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(48f, -366f), new Vector2(844f, 38f), roundSprite, circleSprite, new UnityEngine.Events.UnityAction<float>(menu.OnSfxSliderChanged));
+
+            // Jump mode row
+            RectTransform jumpToggleLabelRt = CreateUiRect("JumpLabel", settingsCard, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(48f, -432f), new Vector2(620f, 62f));
+            CreateText(jumpToggleLabelRt, "위로 스와이프 점프", font, 50, TextAnchor.MiddleLeft, darkInk, true, false);
+            RectTransform jumpToggleSubRt = CreateUiRect("JumpSub", settingsCard, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(48f, -502f), new Vector2(844f, 44f));
+            CreateText(jumpToggleSubRt, "켜면 위로 스와이프 · 끄면 화면 톡 치기", font, 34, TextAnchor.MiddleLeft, softInk, false, false);
+            CreateToggle(settingsCard, "SettingSwipeJumpToggle", new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-48f, -426f), new Vector2(132f, 72f), roundSprite, circleSprite, new UnityEngine.Events.UnityAction(menu.OnSwipeJumpToggle));
+
+            // Vibration row
+            RectTransform vibLabelRt = CreateUiRect("VibrationLabel", settingsCard, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(48f, -568f), new Vector2(160f, 62f));
+            CreateText(vibLabelRt, "진동", font, 52, TextAnchor.MiddleLeft, darkInk, true, false);
+            RectTransform vibSubRt = CreateUiRect("VibrationSub", settingsCard, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(168f, -580f), new Vector2(420f, 46f));
+            CreateText(vibSubRt, "코인 · 버튼 · 충돌 피드백", font, 34, TextAnchor.MiddleLeft, softInk, false, false);
+            CreateToggle(settingsCard, "SettingVibrationToggle", new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-48f, -566f), new Vector2(132f, 72f), roundSprite, circleSprite, new UnityEngine.Events.UnityAction(menu.OnVibrationToggle));
+
+            // Nickname section
+            RectTransform sDividerRt = CreateUiRect("SettingsDivider", settingsCard, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(48f, -650f), new Vector2(844f, 3f));
+            CreateSolidImage(sDividerRt, new Color(0.93f, 0.62f, 0.74f, 0.30f));
+            RectTransform nickLabelRt = CreateUiRect("NicknameLabel", settingsCard, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(48f, -672f), new Vector2(300f, 60f));
+            CreateText(nickLabelRt, "닉네임", font, 50, TextAnchor.MiddleLeft, darkInk, true, false);
+            CreateInputField(settingsCard, "SettingsNicknameInput", new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(48f, -740f), new Vector2(580f, 96f), roundSprite, font, "닉네임 입력", new UnityEngine.Events.UnityAction<string>(menu.OnNicknameValueChanged));
+            RectTransform sRandomRt = CreateUiRect("SettingsRandomButton", settingsCard, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(642f, -740f), new Vector2(250f, 96f));
+            CreateFlatButton(sRandomRt, roundSprite, mintTint, new UnityEngine.Events.UnityAction(menu.OnRandomNickname));
+            RectTransform sRandomLabelRt = CreateUiRect("Label", sRandomRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreateText(sRandomLabelRt, "랜덤", font, 46, TextAnchor.MiddleCenter, new Color(0.05f, 0.40f, 0.33f, 1f), true, false);
+            RectTransform nickHintRt = CreateUiRect("NicknameHint", settingsCard, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(48f, -846f), new Vector2(844f, 42f));
+            CreateText(nickHintRt, "비우면 서버가 랜덤 닉네임 생성 · 최대 16자", font, 32, TextAnchor.MiddleLeft, softInk, false, false);
+
+            RectTransform sCloseBigRt = CreateUiRect("SettingsCloseBigButton", settingsCard, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 44f), new Vector2(760f, 148f));
+            CreateSpriteButton(sCloseBigRt, buttonSprite, true, new UnityEngine.Events.UnityAction(menu.OnCloseSettings));
+            RectTransform sCloseBigLabelRt = CreateUiRect("Label", sCloseBigRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreateText(sCloseBigLabelRt, "닫기", font, 72, TextAnchor.MiddleCenter, white, true, true);
+
+            // ================================================================ LeaderboardPanel (B plan, seq 841)
+            RectTransform boardRt = CreateUiRect("LeaderboardPanel", safeRoot, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            Image boardBg = boardRt.gameObject.AddComponent<Image>();
+            boardBg.color = new Color(1f, 0.965f, 0.975f, 0.985f);
+            boardBg.raycastTarget = true;
+
+            RectTransform bTitleRt = CreateUiRect("Title", boardRt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -40f), new Vector2(900f, 104f));
+            Text bTitle = CreateText(bTitleRt, "실시간 순위", font, 88, TextAnchor.MiddleCenter, pinkInk, true, false);
+            Outline bTitleOutline = bTitleRt.gameObject.AddComponent<Outline>();
+            bTitleOutline.effectColor = new Color(1f, 1f, 1f, 0.9f);
+            bTitleOutline.effectDistance = new Vector2(3f, -3f);
+            RectTransform bSubRt = CreateUiRect("Subtitle", boardRt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -146f), new Vector2(900f, 44f));
+            CreateText(bSubRt, "실시간 반영 · TOP 20 · 최대 500개 기록 보관", font, 32, TextAnchor.MiddleCenter, softInk, false, false);
+            CreateCloseButton(boardRt, "LeaderboardCloseButton", new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-24f, -32f), new Vector2(84f, 84f), circleSprite, new UnityEngine.Events.UnityAction(menu.OnCloseLeaderboard));
+
+            // Top summary card: 내 최고점 | 내 순위
+            RectTransform sumCard = CreateUiRect("SummaryCard", boardRt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -198f), new Vector2(984f, 236f));
+            CreatePanelImage(sumCard, cardSprite, new Color(1f, 1f, 1f, 0.97f), true);
+            RectTransform myBestLabelRt = CreateUiRect("MyBestLabel", sumCard, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(36f, -22f), new Vector2(360f, 44f));
+            CreateText(myBestLabelRt, "내 최고점", font, 34, TextAnchor.MiddleLeft, softInk, false, false);
+            RectTransform myBestTextRt = CreateUiRect("MyBestText", sumCard, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(36f, -74f), new Vector2(440f, 110f));
+            CreateText(myBestTextRt, "0점", font, 76, TextAnchor.MiddleLeft, pinkInk, true, false);
+            RectTransform sumDividerRt = CreateUiRect("Divider", sumCard, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 0f), new Vector2(3f, 176f));
+            CreateSolidImage(sumDividerRt, new Color(0.93f, 0.62f, 0.74f, 0.35f));
+            RectTransform myRankLabelRt = CreateUiRect("MyRankLabel", sumCard, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, 1f), new Vector2(40f, -22f), new Vector2(360f, 44f));
+            CreateText(myRankLabelRt, "내 순위", font, 34, TextAnchor.MiddleLeft, softInk, false, false);
+            RectTransform myRankTextRt = CreateUiRect("MyRankText", sumCard, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, 1f), new Vector2(40f, -74f), new Vector2(300f, 110f));
+            CreateText(myRankTextRt, "—", font, 76, TextAnchor.MiddleLeft, darkInk, true, false);
+            RectTransform sumStarRt = CreateUiRect("SummaryStar", sumCard, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-30f, 0f), new Vector2(104f, 104f));
+            Image sumStar = sumStarRt.gameObject.AddComponent<Image>();
+            sumStar.sprite = coinSprite;
+            sumStar.preserveAspect = true;
+            sumStar.raycastTarget = false;
+
+            // Podium (1st / 2nd / 3rd)
+            RectTransform podiumRt = CreateUiRect("Podium", boardRt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -448f), new Vector2(1000f, 500f));
+            CreatePodiumEntry(podiumRt, 1, 0f, 0f, 150f, -160f, 50f, -208f, 46f, 200f, goldColor, "1ST", 62, circleSprite, roundSprite, font, darkInk, pinkInk);
+            CreatePodiumEntry(podiumRt, 2, -330f, -62f, 122f, -190f, 44f, -234f, 44f, 150f, silverColor, "2ND", 52, circleSprite, roundSprite, font, darkInk, pinkInk);
+            CreatePodiumEntry(podiumRt, 3, 330f, -62f, 122f, -190f, 44f, -234f, 44f, 118f, bronzeColor, "3RD", 48, circleSprite, roundSprite, font, darkInk, pinkInk);
+
+            // Scrollable TOP 20 list (rows 4..20)
+            RectTransform listViewportRt = CreateUiRect("BoardList", boardRt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -960f), new Vector2(1000f, 470f));
+            Image listBg = listViewportRt.gameObject.AddComponent<Image>();
+            listBg.color = new Color(1f, 1f, 1f, 0.004f);
+            listBg.raycastTarget = true;
+            listViewportRt.gameObject.AddComponent<RectMask2D>();
+            RectTransform listContent = CreateUiRect("BoardListContent", listViewportRt, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, 0f), new Vector2(0f, ListRowCount * 64f));
+            ScrollRect scroll = listViewportRt.gameObject.AddComponent<ScrollRect>();
+            scroll.viewport = listViewportRt;
+            scroll.content = listContent;
+            scroll.horizontal = false;
+            scroll.vertical = true;
+            scroll.movementType = ScrollRect.MovementType.Clamped;
+            scroll.scrollSensitivity = 34f;
+            scroll.inertia = true;
+
+            for (int i = 0; i < ListRowCount; i++)
+            {
+                int rank = 4 + i;
+                RectTransform rowRt = CreateUiRect("BoardRow" + i, listContent, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -i * 64f), new Vector2(-16f, 56f));
+                Image rowBg = rowRt.gameObject.AddComponent<Image>();
+                rowBg.sprite = roundSprite;
+                rowBg.type = Image.Type.Sliced;
+                rowBg.color = Color.white;
+                rowBg.raycastTarget = false;
+
+                RectTransform rankRt = CreateUiRect("Rank", rowRt, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(24f, 0f), new Vector2(64f, 44f));
+                CreateText(rankRt, rank.ToString(), font, 36, TextAnchor.MiddleCenter, pinkInk, true, false);
+                RectTransform nameRt = CreateUiRect("Name", rowRt, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(96f, 0f), new Vector2(420f, 46f));
+                Text nameText = CreateText(nameRt, "-", font, 36, TextAnchor.MiddleLeft, darkInk, true, false);
+                nameText.resizeTextForBestFit = true;
+                nameText.resizeTextMinSize = 18;
+                nameText.resizeTextMaxSize = 36;
+                RectTransform badgeRt = CreateUiRect("Badge", rowRt, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(524f, 0f), new Vector2(64f, 42f));
+                Image badgeBg = badgeRt.gameObject.AddComponent<Image>();
+                badgeBg.sprite = roundSprite;
+                badgeBg.type = Image.Type.Sliced;
+                badgeBg.color = new Color(0.93f, 0.30f, 0.55f, 1f);
+                badgeBg.raycastTarget = false;
+                RectTransform badgeLabelRt = CreateUiRect("Label", badgeRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+                CreateText(badgeLabelRt, "나", font, 28, TextAnchor.MiddleCenter, white, true, false);
+                badgeRt.gameObject.SetActive(false);
+                RectTransform rowScoreRt = CreateUiRect("Score", rowRt, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-24f, 0f), new Vector2(300f, 46f));
+                CreateText(rowScoreRt, "", font, 36, TextAnchor.MiddleRight, pinkInk, true, false);
+            }
+
+            // Pinned own row shown below TOP 20 when my rank is 21+ (same rank number as the header card)
+            RectTransform pinnedRt = CreateUiRect("BoardPinnedRow", boardRt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -1442f), new Vector2(984f, 64f));
+            Image pinnedBg = pinnedRt.gameObject.AddComponent<Image>();
+            pinnedBg.sprite = roundSprite;
+            pinnedBg.type = Image.Type.Sliced;
+            pinnedBg.color = new Color(1f, 0.80f, 0.88f, 1f);
+            pinnedBg.raycastTarget = false;
+            RectTransform pinnedRankRt = CreateUiRect("PinnedRank", pinnedRt, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(24f, 0f), new Vector2(80f, 46f));
+            CreateText(pinnedRankRt, "21", font, 38, TextAnchor.MiddleCenter, pinkInk, true, false);
+            RectTransform pinnedNameRt = CreateUiRect("PinnedName", pinnedRt, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(112f, 0f), new Vector2(420f, 46f));
+            Text pinnedNameText = CreateText(pinnedNameRt, "나", font, 38, TextAnchor.MiddleLeft, darkInk, true, false);
+            pinnedNameText.resizeTextForBestFit = true;
+            pinnedNameText.resizeTextMinSize = 18;
+            pinnedNameText.resizeTextMaxSize = 38;
+            RectTransform pinnedBadgeRt = CreateUiRect("PinnedBadge", pinnedRt, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(540f, 0f), new Vector2(64f, 42f));
+            Image pinnedBadgeBg = pinnedBadgeRt.gameObject.AddComponent<Image>();
+            pinnedBadgeBg.sprite = roundSprite;
+            pinnedBadgeBg.type = Image.Type.Sliced;
+            pinnedBadgeBg.color = new Color(0.93f, 0.30f, 0.55f, 1f);
+            pinnedBadgeBg.raycastTarget = false;
+            RectTransform pinnedBadgeLabelRt = CreateUiRect("Label", pinnedBadgeRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreateText(pinnedBadgeLabelRt, "나", font, 28, TextAnchor.MiddleCenter, white, true, false);
+            RectTransform pinnedScoreRt = CreateUiRect("PinnedScore", pinnedRt, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-24f, 0f), new Vector2(300f, 46f));
+            CreateText(pinnedScoreRt, "", font, 38, TextAnchor.MiddleRight, pinkInk, true, false);
+            pinnedRt.gameObject.SetActive(false);
+
+            // Bottom: nickname + 랜덤 / 내 점수 등록 + 다시 달리기 / status
+            RectTransform bHintRt = CreateUiRect("BoardHint", boardRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 150f), new Vector2(900f, 42f));
+            CreateText(bHintRt, "비우면 서버가 랜덤 닉네임 생성 · 최대 16자", font, 30, TextAnchor.MiddleCenter, softInk, false, false);
+            RectTransform bStatusRt = CreateUiRect("LeaderboardStatusText", boardRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 336f), new Vector2(1000f, 48f));
+            CreateText(bStatusRt, "", font, 32, TextAnchor.MiddleCenter, new Color(0.72f, 0.25f, 0.45f, 1f), true, false);
+            RectTransform bSubmitRt = CreateUiRect("BoardSubmitButton", boardRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(-252f, 198f), new Vector2(500f, 116f));
+            CreateSpriteButton(bSubmitRt, buttonSprite, true, new UnityEngine.Events.UnityAction(menu.OnSubmitScorePressed));
+            RectTransform bSubmitLabelRt = CreateUiRect("Label", bSubmitRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreateText(bSubmitLabelRt, "내 점수 등록", font, 58, TextAnchor.MiddleCenter, white, true, true);
+            RectTransform bAgainRt = CreateUiRect("BoardAgainButton", boardRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(252f, 198f), new Vector2(500f, 116f));
+            CreateSpriteButton(bAgainRt, buttonSprite, true, new UnityEngine.Events.UnityAction(menu.OnLeaderboardAgain));
+            RectTransform bAgainLabelRt = CreateUiRect("Label", bAgainRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreateText(bAgainLabelRt, "다시 달리기", font, 58, TextAnchor.MiddleCenter, white, true, true);
+            CreateInputField(boardRt, "BoardNicknameInput", new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(40f, 44f), new Vector2(580f, 88f), roundSprite, font, "닉네임 (비우면 랜덤)", new UnityEngine.Events.UnityAction<string>(menu.OnNicknameValueChanged));
+            RectTransform bRandomRt = CreateUiRect("BoardRandomButton", boardRt, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(636f, 44f), new Vector2(168f, 88f));
+            CreateFlatButton(bRandomRt, roundSprite, mintTint, new UnityEngine.Events.UnityAction(menu.OnRandomNickname));
+            RectTransform bRandomLabelRt = CreateUiRect("Label", bRandomRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreateText(bRandomLabelRt, "랜덤", font, 42, TextAnchor.MiddleCenter, new Color(0.05f, 0.40f, 0.33f, 1f), true, false);
 
             // Initial visibility: Ready
             ui.readyPanel.SetActive(true);
             ui.pausePanel.SetActive(false);
             ui.gameOverPanel.SetActive(false);
             ui.pauseButton.gameObject.SetActive(false);
-
+            settingsRt.gameObject.SetActive(false);
+            boardRt.gameObject.SetActive(false);
             return ui;
+        }
+
+        private const int ListRowCount = 17;
+
+        private static void CreatePodiumEntry(Transform parent, int place, float x, float medalTopY, float medalSize,
+            float nameTopY, float nameHeight, float scoreTopY, float scoreHeight, float boxHeight, Color tint,
+            string boxLabel, int boxFontSize, Sprite circleSprite, Sprite roundSprite, Font font, Color darkInk, Color pinkInk)
+        {
+            RectTransform medalRt = CreateUiRect("PodiumMedal" + place, parent, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(x, medalTopY), new Vector2(medalSize, medalSize));
+            Image medal = medalRt.gameObject.AddComponent<Image>();
+            medal.sprite = circleSprite;
+            medal.preserveAspect = true;
+            medal.color = tint;
+            medal.raycastTarget = false;
+            RectTransform medalNumRt = CreateUiRect("Place", medalRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreateText(medalNumRt, place.ToString(), font, Mathf.RoundToInt(medalSize * 0.46f), TextAnchor.MiddleCenter, Color.white, true, false);
+
+            RectTransform nameRt = CreateUiRect("PodiumName" + place, parent, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(x, nameTopY), new Vector2(360f, nameHeight));
+            Text nameText = CreateText(nameRt, "아직 없음", font, place == 1 ? 42 : 38, TextAnchor.MiddleCenter, darkInk, true, false);
+            nameText.resizeTextForBestFit = true;
+            nameText.resizeTextMinSize = 18;
+            nameText.resizeTextMaxSize = place == 1 ? 42 : 38;
+            RectTransform scoreRt = CreateUiRect("PodiumScore" + place, parent, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(x, scoreTopY), new Vector2(320f, scoreHeight));
+            CreateText(scoreRt, "-점", font, place == 1 ? 36 : 32, TextAnchor.MiddleCenter, pinkInk, true, false);
+
+            // Podium box anchored to the container bottom (container is 500 tall).
+            RectTransform boxRt = CreateUiRect("PodiumBox" + place, parent, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(x, 0f), new Vector2(place == 1 ? 300f : 280f, boxHeight));
+            Image box = boxRt.gameObject.AddComponent<Image>();
+            box.sprite = roundSprite;
+            box.type = Image.Type.Sliced;
+            box.color = tint;
+            box.raycastTarget = false;
+            RectTransform boxLabelRt = CreateUiRect("Label", boxRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreateText(boxLabelRt, boxLabel, font, boxFontSize, TextAnchor.MiddleCenter, Color.white, true, false);
+        }
+
+        private static Image CreatePanelImage(RectTransform rt, Sprite sprite, Color color, bool sliced)
+        {
+            Image image = rt.gameObject.AddComponent<Image>();
+            image.sprite = sprite;
+            image.type = sliced ? Image.Type.Sliced : Image.Type.Simple;
+            image.color = color;
+            image.raycastTarget = false;
+            return image;
+        }
+
+        private static Button CreateFlatButton(RectTransform rt, Sprite sprite, Color color, UnityEngine.Events.UnityAction onClick)
+        {
+            Image image = rt.gameObject.AddComponent<Image>();
+            image.sprite = sprite;
+            image.type = Image.Type.Sliced;
+            image.color = color;
+            image.raycastTarget = true;
+            Button button = rt.gameObject.AddComponent<Button>();
+            button.targetGraphic = image;
+            ConfigureButtonColors(button);
+            if (onClick != null)
+            {
+                UnityEventTools.AddPersistentListener(button.onClick, onClick);
+            }
+            return button;
+        }
+
+        private static Button CreateCloseButton(Transform parent, string name, Vector2 anchorMin, Vector2 anchorMax, Vector2 pivot,
+            Vector2 pos, Vector2 size, Sprite circleSprite, UnityEngine.Events.UnityAction onClick)
+        {
+            RectTransform rt = CreateUiRect(name, parent, anchorMin, anchorMax, pivot, pos, size);
+            Image img = rt.gameObject.AddComponent<Image>();
+            img.sprite = circleSprite;
+            img.preserveAspect = true;
+            img.color = Color.white;
+            img.raycastTarget = true;
+            Button button = rt.gameObject.AddComponent<Button>();
+            button.targetGraphic = img;
+            ConfigureButtonColors(button);
+            if (onClick != null)
+            {
+                UnityEventTools.AddPersistentListener(button.onClick, onClick);
+            }
+            RectTransform barA = CreateUiRect("BarA", rt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(size.x * 0.42f, Mathf.Max(6f, size.x * 0.085f)));
+            barA.localRotation = Quaternion.Euler(0f, 0f, 45f);
+            CreateSolidImage(barA, new Color32(255, 120, 165, 255));
+            RectTransform barB = CreateUiRect("BarB", rt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(size.x * 0.42f, Mathf.Max(6f, size.x * 0.085f)));
+            barB.localRotation = Quaternion.Euler(0f, 0f, -45f);
+            CreateSolidImage(barB, new Color32(255, 120, 165, 255));
+            return button;
+        }
+
+        private static SwitchToggle CreateToggle(Transform parent, string name, Vector2 anchorMin, Vector2 anchorMax, Vector2 pivot,
+            Vector2 pos, Vector2 size, Sprite roundSprite, Sprite circleSprite, UnityEngine.Events.UnityAction onClick)
+        {
+            RectTransform rt = CreateUiRect(name, parent, anchorMin, anchorMax, pivot, pos, size);
+            Image track = rt.gameObject.AddComponent<Image>();
+            track.sprite = roundSprite;
+            track.type = Image.Type.Sliced;
+            track.color = new Color32(255, 143, 184, 255);
+            track.raycastTarget = true;
+            Button button = rt.gameObject.AddComponent<Button>();
+            button.targetGraphic = track;
+            ConfigureButtonColors(button);
+            if (onClick != null)
+            {
+                UnityEventTools.AddPersistentListener(button.onClick, onClick);
+            }
+            float knobSize = Mathf.Max(8f, size.y - 14f);
+            RectTransform knobRt = CreateUiRect("Knob", rt, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(size.x - knobSize * 0.5f - 7f, 0f), new Vector2(knobSize, knobSize));
+            Image knobImg = knobRt.gameObject.AddComponent<Image>();
+            knobImg.sprite = circleSprite;
+            knobImg.preserveAspect = true;
+            knobImg.color = Color.white;
+            knobImg.raycastTarget = false;
+            SwitchToggle sw = rt.gameObject.AddComponent<SwitchToggle>();
+            sw.SetOn(true);
+            return sw;
+        }
+
+        private static Slider CreateSlider(Transform parent, string name, Vector2 anchorMin, Vector2 anchorMax, Vector2 pivot,
+            Vector2 pos, Vector2 size, Sprite roundSprite, Sprite circleSprite, UnityEngine.Events.UnityAction<float> onChanged)
+        {
+            RectTransform rt = CreateUiRect(name, parent, anchorMin, anchorMax, pivot, pos, size);
+            Image bg = rt.gameObject.AddComponent<Image>();
+            bg.sprite = roundSprite;
+            bg.type = Image.Type.Sliced;
+            bg.color = new Color32(246, 224, 236, 255);
+            bg.raycastTarget = true;
+
+            RectTransform fillArea = CreateUiRect("Fill Area", rt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            fillArea.offsetMin = new Vector2(7f, 8f);
+            fillArea.offsetMax = new Vector2(-7f, -8f);
+            RectTransform fillRt = CreateUiRect("Fill", fillArea, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            Image fill = fillRt.gameObject.AddComponent<Image>();
+            fill.sprite = roundSprite;
+            fill.type = Image.Type.Sliced;
+            fill.color = new Color32(255, 143, 184, 255);
+            fill.raycastTarget = false;
+
+            RectTransform handleArea = CreateUiRect("Handle Slide Area", rt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            handleArea.offsetMin = Vector2.zero;
+            handleArea.offsetMax = Vector2.zero;
+            float handleSize = Mathf.Max(28f, size.y + 10f);
+            RectTransform handleRt = CreateUiRect("Handle", handleArea, new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(handleSize, 0f));
+            Image handle = handleRt.gameObject.AddComponent<Image>();
+            handle.sprite = circleSprite;
+            handle.preserveAspect = true;
+            handle.color = Color.white;
+            handle.raycastTarget = true;
+
+            Slider slider = rt.gameObject.AddComponent<Slider>();
+            slider.fillRect = fillRt;
+            slider.handleRect = handleRt;
+            slider.targetGraphic = handle;
+            slider.direction = Slider.Direction.LeftToRight;
+            slider.minValue = 0f;
+            slider.maxValue = 1f;
+            slider.wholeNumbers = false;
+            ColorBlock cb = slider.colors;
+            cb.normalColor = Color.white;
+            cb.highlightedColor = Color.white;
+            cb.pressedColor = Color.white;
+            cb.selectedColor = Color.white;
+            cb.disabledColor = new Color(0.80f, 0.80f, 0.84f, 0.85f);
+            cb.fadeDuration = 0.08f;
+            slider.colors = cb;
+            if (onChanged != null)
+            {
+                UnityEventTools.AddPersistentListener(slider.onValueChanged, onChanged);
+            }
+            return slider;
+        }
+
+        private static InputField CreateInputField(Transform parent, string name, Vector2 anchorMin, Vector2 anchorMax, Vector2 pivot,
+            Vector2 pos, Vector2 size, Sprite roundSprite, Font font, string placeholderText, UnityEngine.Events.UnityAction<string> onChanged)
+        {
+            RectTransform rt = CreateUiRect(name, parent, anchorMin, anchorMax, pivot, pos, size);
+            Image bg = rt.gameObject.AddComponent<Image>();
+            bg.sprite = roundSprite;
+            bg.type = Image.Type.Sliced;
+            bg.color = Color.white;
+            bg.raycastTarget = true;
+
+            RectTransform phRt = CreateUiRect("Placeholder", rt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            phRt.offsetMin = new Vector2(22f, 8f);
+            phRt.offsetMax = new Vector2(-22f, -8f);
+            Text ph = CreateText(phRt, placeholderText, font, 34, TextAnchor.MiddleLeft, new Color(0.62f, 0.55f, 0.60f, 0.9f), false, false);
+
+            RectTransform textRt = CreateUiRect("Text", rt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            textRt.offsetMin = new Vector2(22f, 8f);
+            textRt.offsetMax = new Vector2(-22f, -8f);
+            Text text = CreateText(textRt, "", font, 42, TextAnchor.MiddleLeft, new Color(0.36f, 0.26f, 0.34f, 1f), false, false);
+
+            InputField field = rt.gameObject.AddComponent<InputField>();
+            field.textComponent = text;
+            field.placeholder = ph;
+            field.characterLimit = SettingsStore.NicknameMaxLength;
+            field.contentType = InputField.ContentType.Standard;
+            field.lineType = InputField.LineType.SingleLine;
+            field.targetGraphic = bg;
+            ColorBlock cb = field.colors;
+            cb.normalColor = Color.white;
+            cb.highlightedColor = Color.white;
+            cb.pressedColor = Color.white;
+            cb.selectedColor = Color.white;
+            cb.disabledColor = new Color(0.85f, 0.85f, 0.88f, 0.85f);
+            cb.fadeDuration = 0.08f;
+            field.colors = cb;
+            if (onChanged != null)
+            {
+                UnityEventTools.AddPersistentListener(field.onValueChanged, onChanged);
+            }
+            return field;
         }
 
         private static void CreateSolidImage(RectTransform rt, Color color)
@@ -2133,28 +2828,19 @@ namespace NeonRunner.Editor
                 TrackCurve.DebugPhase = 0f;
                 ApplyWorldCurveNow();
                 refs.player.transform.position = TrackCurve.ToWorld(0f, 0f, 0f);
-                refs.gameManager.EditorCaptureSetState(GameState.Ready, 3, 0, 0);
+                refs.gameManager.EditorCaptureSetState(GameState.Ready, 3, 0, 0, 0f, false);
                 refs.cameraController.EditorCapturePose(GameState.Ready, 0f, 0f, 0f);
                 SampleClip(refs, refs.idleClip, 0.8f);
-                RenderToPng(refs.cam, rt, width, height, Path.Combine(dir, "01_title_front_camera.png"));
+                RenderToPng(refs.cam, rt, width, height, Path.Combine(dir, "01_title.png"));
 
-                // 2) Running: chase camera behind Kiki on the curved road + downhill + dust + perspective.
+                // 2) Running: chase camera behind Kiki on the curved road + downhill + dust + fever gauge 72%,
+                //    rainbow aura behind Kiki, jump hint at the bottom, crate face upright.
                 TrackCurve.DebugPhase = capturePhase;
                 ApplyWorldCurveNow();
                 refs.player.transform.position = TrackCurve.ToWorld(0f, 0f, 0f);
-                refs.gameManager.EditorCaptureSetState(GameState.Playing, 3, 7, 1280);
+                refs.gameManager.EditorCaptureSetState(GameState.Playing, 3, 7, 1280, 72f, false);
                 refs.cameraController.EditorCapturePose(GameState.Playing, 1f, 0f, 0.65f);
                 SampleClip(refs, refs.runClip, 0.23f);
-                if (refs.kikiRoot != null)
-                {
-                    Renderer[] kikiRenderers = refs.kikiRoot.GetComponentsInChildren<Renderer>(true);
-                    for (int r = 0; r < kikiRenderers.Length; r++)
-                    {
-                        Debug.Log("[NeonRunnerBuilder] Capture Kiki renderer " + kikiRenderers[r].name + " active=" + kikiRenderers[r].gameObject.activeInHierarchy
-                            + " enabled=" + kikiRenderers[r].enabled + " pos=" + kikiRenderers[r].bounds.center.ToString("F2")
-                            + " size=" + kikiRenderers[r].bounds.size.ToString("F2"));
-                    }
-                }
                 tempObjects.Add(InstantiatePreview(cratePrefab, TrackCurve.ToWorld(-LaneWidth, 0f, 8.5f)));
                 tempObjects.Add(InstantiatePreview(conePrefab, TrackCurve.ToWorld(LaneWidth, 0f, 9.8f)));
                 tempObjects.Add(InstantiatePreview(coinPrefab, TrackCurve.ToWorld(0f, 0.95f, 5.2f)));
@@ -2167,26 +2853,27 @@ namespace NeonRunner.Editor
                     refs.dustEffect.Clear();
                     refs.dustEffect.Simulate(0.55f, true, true);
                 }
-                RenderToPng(refs.cam, rt, width, height, Path.Combine(dir, "02_running_rear_curved_road.png"));
+                RenderToPng(refs.cam, rt, width, height, Path.Combine(dir, "02_running.png"));
 
-                // 3) Collision moment: rear camera, 2 hearts, crash FX, pain pose, obstacle right in front.
-                refs.gameManager.EditorCaptureSetState(GameState.Playing, 2, 7, 1280);
-                refs.cameraController.EditorCapturePose(GameState.Playing, 1f, 0f, 0.65f);
-                SampleClip(refs, refs.painClip != null ? refs.painClip : refs.runClip, 0.35f);
-                if (tempObjects.Count > 0 && tempObjects[0] != null)
+                // 3) Settings popup over the running scene (BGM on, SFX off -> greyed disabled SFX slider,
+                //    jump swipe on, vibration on, nickname + random).
+                if (refs.menu != null)
                 {
-                    tempObjects[0].transform.position = TrackCurve.ToWorld(0f, 0f, 2.2f);
+                    refs.menu.EditorCaptureShowSettings();
                 }
-                if (tempObjects.Count > 1 && tempObjects[1] != null)
+                RenderToPng(refs.cam, rt, width, height, Path.Combine(dir, "03_settings.png"));
+
+                // 4) Leaderboard (B plan) filled with the confirmed mockup sample data.
+                if (refs.menu != null)
                 {
-                    tempObjects[1].transform.position = TrackCurve.ToWorld(LaneWidth, 0f, 8.5f);
+                    refs.menu.EditorCaptureShowLeaderboard();
                 }
-                if (refs.crashEffect != null)
+                RenderToPng(refs.cam, rt, width, height, Path.Combine(dir, "04_leaderboard.png"));
+
+                if (refs.menu != null)
                 {
-                    refs.crashEffect.transform.position = TrackCurve.ToWorld(0f, 0.9f, 0.4f);
-                    refs.crashEffect.Simulate(0.10f, true, true);
+                    refs.menu.EditorCaptureHideOverlays();
                 }
-                RenderToPng(refs.cam, rt, width, height, Path.Combine(dir, "03_collision.png"));
 
                 // Remove the temp obstacle/coins so the GameOver front close-up of Kiki is unobstructed.
                 for (int i = 0; i < tempObjects.Count; i++)
@@ -2198,19 +2885,12 @@ namespace NeonRunner.Editor
                 }
                 tempObjects.Clear();
 
-                // 4) GameOver: camera orbited back to the front showing Kiki's face (@pain) + GameOver UI.
-                refs.gameManager.EditorCaptureSetState(GameState.GameOver, 2, 7, 1280);
+                // 5) GameOver: camera orbited back to the front showing Kiki's face (@pain) + result card
+                //    (score/best inside a card so they never overlap Kiki's belly) + 내 점수 등록 button.
+                refs.gameManager.EditorCaptureSetState(GameState.GameOver, 2, 7, 1280, 0f, false);
                 refs.cameraController.EditorCapturePose(GameState.GameOver, 0f, 0f, 0f);
                 SampleClip(refs, refs.painClip != null ? refs.painClip : refs.idleClip, 0.55f);
-                RenderToPng(refs.cam, rt, width, height, Path.Combine(dir, "04_gameover_front_camera.png"));
-
-                for (int i = 0; i < tempObjects.Count; i++)
-                {
-                    if (tempObjects[i] != null)
-                    {
-                        UnityEngine.Object.DestroyImmediate(tempObjects[i]);
-                    }
-                }
+                RenderToPng(refs.cam, rt, width, height, Path.Combine(dir, "05_gameover.png"));
 
                 refs.cam.targetTexture = previousTarget;
                 RenderTexture.active = previousActive;
@@ -2228,7 +2908,7 @@ namespace NeonRunner.Editor
                 ApplyWorldCurveNow();
                 refs.player.transform.position = TrackCurve.ToWorld(0f, 0f, 0f);
                 refs.cameraController.EditorCapturePose(GameState.Ready, 0f, 0f, 0f);
-                refs.gameManager.EditorCaptureSetState(GameState.Ready, 3, 0, 0);
+                refs.gameManager.EditorCaptureSetState(GameState.Ready, 3, 0, 0, 0f, false);
             }
             catch (Exception ex)
             {
@@ -2276,6 +2956,7 @@ namespace NeonRunner.Editor
 
         private static void RenderToPng(Camera cam, RenderTexture rt, int width, int height, string path)
         {
+            Canvas.ForceUpdateCanvases();
             cam.Render();
             RenderTexture.active = rt;
             Texture2D tex = new Texture2D(width, height, TextureFormat.RGB24, false);

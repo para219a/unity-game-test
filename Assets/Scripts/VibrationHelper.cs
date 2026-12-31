@@ -49,18 +49,30 @@ public static class VibrationHelper
     /// <summary>Short tick for buttons (12 ms, light amplitude).</summary>
     public static void Tap()
     {
+        if (!SettingsStore.VibrationOn)
+        {
+            return;
+        }
         OneShot(12L, 110);
     }
 
     /// <summary>Short confirming buzz for coin pickup (18 ms, medium amplitude).</summary>
     public static void Coin()
     {
+        if (!SettingsStore.VibrationOn)
+        {
+            return;
+        }
         OneShot(18L, 170);
     }
 
     /// <summary>Collision vibration (Handheld.Vibrate).</summary>
     public static void Collision()
     {
+        if (!SettingsStore.VibrationOn)
+        {
+            return;
+        }
         try
         {
             Handheld.Vibrate();
@@ -69,6 +81,16 @@ public static class VibrationHelper
         {
             Debug.LogWarning("[Vibration] Handheld.Vibrate failed: " + e.Message);
         }
+    }
+
+    /// <summary>Longer confirming buzz when fever mode starts.</summary>
+    public static void Fever()
+    {
+        if (!SettingsStore.VibrationOn)
+        {
+            return;
+        }
+        OneShot(45L, 220);
     }
 
     private static void OneShot(long milliseconds, int amplitude)

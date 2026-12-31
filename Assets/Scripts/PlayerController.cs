@@ -3,7 +3,8 @@ using UnityEngine;
 
 /// <summary>
 /// Kiki (the rabbit) controller: 3-lane swipe/drag movement normalized by Screen.width,
-/// smooth banking/tilt, invulnerability hearts, swept collision entry points and Animator states.
+/// smooth banking/tilt, jump (up-swipe or tap, selectable in settings), invulnerability hearts,
+/// swept collision entry points (logical lane X, obstacle height aware) and Animator states.
 /// </summary>
 public class PlayerController : MonoBehaviour
 {
@@ -12,8 +13,14 @@ public class PlayerController : MonoBehaviour
     [SerializeField] private float laneWidth = 2.8f;
     [SerializeField] private float laneChangeSmooth = 0.11f;
 
-    [Header("Input (normalized by Screen.width)")]
+    [Header("Input (normalized by Screen size)")]
     [SerializeField] private float swipeThreshold = 0.075f;
+    [SerializeField] private float swipeUpThreshold = 0.055f;
+
+    [Header("Jump")]
+    [SerializeField] private float jumpVelocity = 10.6f;
+    [SerializeField] private float jumpGravity = 30f;
+    [SerializeField] private float jumpCooldown = 0.18f;
 
     [Header("Visual")]
     [SerializeField] private Transform visualPivot;
@@ -30,6 +37,7 @@ public class PlayerController : MonoBehaviour
     [SerializeField] private ParticleSystem crashEffect;
     [SerializeField] private ParticleSystem dustEffect;
     [SerializeField] private CameraController cameraController;
+    [SerializeField] private SoundFx soundFx;
 
     private static readonly int StateIdle = Animator.StringToHash("Idle");
     private static readonly int StateRun = Animator.StringToHash("Run");
@@ -45,15 +53,28 @@ public class PlayerController : MonoBehaviour
     private float hopTime;
     private bool pointerDown;
     private float dragAccum;
+    private float dragAccumY;
+    private Vector2 pointerStartPos;
+    private float pointerDownTime;
+    private bool pointerMoved;
     private Vector2 lastMousePosition;
     private bool isDead;
     private bool renderersVisible = true;
+
+    // Jump state (logical height above the road).
+    private float currentY;
+    private float verticalVelocity;
+    private bool grounded = true;
+    private float jumpCooldownTimer;
 
     public bool IsDead => isDead;
     public float X => transform.position.x;
     public float Z => transform.position.z;
     /// <summary>Lane-space X (without the track curve offset).</summary>
     public float LogicalX => currentX;
+    /// <summary>Jump height above the road (logical Y).</summary>
+    public float Height => currentY;
+    public bool IsAirborne => !grounded;
     /// <summary>SmoothDamp lane velocity normalised to -1..1 (drives the camera counter-roll).</summary>
     public float LaneVelocityNormalized => Mathf.Clamp(velocityX / 22f, -1f, 1f);
     public float HalfWidth => playerHalfWidth;
@@ -64,6 +85,9 @@ public class PlayerController : MonoBehaviour
     {
         laneIndex = laneCount / 2;
         currentX = LaneX(laneIndex);
+        currentY = 0f;
+        verticalVelocity = 0f;
+        grounded = true;
         ApplyWorldPosition();
 
         if (visualPivot == null)
@@ -72,7 +96,25 @@ public class PlayerController : MonoBehaviour
         }
 
         kikiRenderers.Clear();
-        kikiRenderers.AddRange(GetComponentsInChildren<Renderer>(true));
+        // Only Kiki's own meshes blink during invulnerability — never the fever aura or the particle FX.
+        Renderer[] allRenderers = GetComponentsInChildren<Renderer>(true);
+        for (int i = 0; i < allRenderers.Length; i++)
+        {
+            Renderer r = allRenderers[i];
+            if (r == null || r is ParticleSystemRenderer)
+            {
+                continue;
+            }
+            if (r.gameObject.name == "FeverAura")
+            {
+                continue;
+            }
+            if (r.transform != visualPivot && !r.transform.IsChildOf(visualPivot))
+            {
+                continue;
+            }
+            kikiRenderers.Add(r);
+        }
 
         PlayAnim(StateIdle);
     }
@@ -93,7 +135,12 @@ public class PlayerController : MonoBehaviour
         velocityX = 0f;
         tilt = 0f;
         dragAccum = 0f;
+        dragAccumY = 0f;
         pointerDown = false;
+        currentY = 0f;
+        verticalVelocity = 0f;
+        grounded = true;
+        jumpCooldownTimer = 0f;
         ApplyWorldPosition();
         SetRenderersVisible(true);
         PlayAnim(StateRun);
@@ -106,10 +153,10 @@ public class PlayerController : MonoBehaviour
 
     private void ApplyWorldPosition()
     {
-        // Logical lane X + shared 3D track curve offset (bend X + hill Y) at the player's z = 0.
+        // Logical lane X + jump height + shared 3D track curve offset (bend X + hill Y) at the player's z = 0.
         transform.position = new Vector3(
             currentX + TrackCurve.OffsetX(0f),
-            TrackCurve.OffsetY(0f),
+            currentY + TrackCurve.OffsetY(0f),
             0f);
     }
 
@@ -121,9 +168,9 @@ public class PlayerController : MonoBehaviour
         }
 
         ParticleSystem.EmissionModule emission = dustEffect.emission;
-        emission.rateOverTime = running ? Mathf.Lerp(10f, 24f, speedT) : 0f;
+        emission.rateOverTime = running && grounded ? Mathf.Lerp(10f, 24f, speedT) : 0f;
 
-        if (running)
+        if (running && grounded)
         {
             if (!dustEffect.isPlaying && !isDead)
             {
@@ -157,6 +204,9 @@ public class PlayerController : MonoBehaviour
 
         float targetX = LaneX(laneIndex);
         currentX = Mathf.SmoothDamp(currentX, targetX, ref velocityX, laneChangeSmooth);
+
+        float dt = Time.deltaTime;
+        UpdateJump(dt);
         ApplyWorldPosition();
 
         UpdateTilt(velocityX);
@@ -166,8 +216,57 @@ public class PlayerController : MonoBehaviour
         UpdateDust(true, GameManager.Instance.DifficultyT);
     }
 
+    private void UpdateJump(float dt)
+    {
+        if (jumpCooldownTimer > 0f)
+        {
+            jumpCooldownTimer -= dt;
+        }
+        if (grounded)
+        {
+            return;
+        }
+
+        verticalVelocity -= jumpGravity * dt;
+        currentY += verticalVelocity * dt;
+        if (currentY <= 0f)
+        {
+            currentY = 0f;
+            verticalVelocity = 0f;
+            grounded = true;
+            jumpCooldownTimer = jumpCooldown;
+            if (dustEffect != null)
+            {
+                dustEffect.Play();
+            }
+        }
+    }
+
+    /// <summary>Starts a jump when grounded. Obstacles below the jump apex are cleared.</summary>
+    public bool TryJump()
+    {
+        if (isDead || !grounded || jumpCooldownTimer > 0f)
+        {
+            return false;
+        }
+        if (GameManager.Instance == null || GameManager.Instance.CurrentState != GameState.Playing)
+        {
+            return false;
+        }
+        grounded = false;
+        verticalVelocity = jumpVelocity;
+        if (soundFx != null)
+        {
+            soundFx.PlayJump();
+        }
+        VibrationHelper.Tap();
+        return true;
+    }
+
     private void HandleInput()
     {
+        bool swipeJump = SettingsStore.SwipeJumpOn;
+
         if (Input.touchCount > 0)
         {
             Touch touch = Input.GetTouch(0);
@@ -181,41 +280,78 @@ public class PlayerController : MonoBehaviour
                 }
                 pointerDown = true;
                 dragAccum = 0f;
+                dragAccumY = 0f;
+                pointerStartPos = touch.position;
+                pointerDownTime = Time.unscaledTime;
+                pointerMoved = false;
             }
             else if (touch.phase == TouchPhase.Moved && pointerDown)
             {
                 float normalizedDx = touch.deltaPosition.x / Mathf.Max(1f, (float)Screen.width);
+                float normalizedDy = touch.deltaPosition.y / Mathf.Max(1f, (float)Screen.height);
+                if (Vector2.Distance(touch.position, pointerStartPos) > Screen.width * 0.03f)
+                {
+                    pointerMoved = true;
+                }
                 AccumulateDrag(normalizedDx);
+                if (swipeJump)
+                {
+                    AccumulateVerticalDrag(normalizedDy);
+                }
             }
             else if (touch.phase == TouchPhase.Ended || touch.phase == TouchPhase.Canceled)
             {
+                if (touch.phase == TouchPhase.Ended && pointerDown && !swipeJump && !pointerMoved
+                    && (Time.unscaledTime - pointerDownTime) < 0.4f)
+                {
+                    TryJump();
+                }
                 pointerDown = false;
                 dragAccum = 0f;
+                dragAccumY = 0f;
             }
         }
         else
         {
-            // Mouse drag fallback for the Unity editor / desktop.
+            // Mouse fallback for the Unity editor / desktop.
             if (Input.GetMouseButtonDown(0))
             {
                 if (Input.mousePosition.y <= Screen.height * 0.80f)
                 {
                     pointerDown = true;
                     dragAccum = 0f;
+                    dragAccumY = 0f;
                     lastMousePosition = Input.mousePosition;
+                    pointerStartPos = Input.mousePosition;
+                    pointerDownTime = Time.unscaledTime;
+                    pointerMoved = false;
                 }
             }
             else if (Input.GetMouseButton(0) && pointerDown)
             {
                 Vector2 current = Input.mousePosition;
                 float normalizedDx = (current.x - lastMousePosition.x) / Mathf.Max(1f, (float)Screen.width);
+                float normalizedDy = (current.y - lastMousePosition.y) / Mathf.Max(1f, (float)Screen.height);
                 lastMousePosition = current;
+                if (Vector2.Distance(current, pointerStartPos) > Screen.width * 0.03f)
+                {
+                    pointerMoved = true;
+                }
                 AccumulateDrag(normalizedDx);
+                if (swipeJump)
+                {
+                    AccumulateVerticalDrag(normalizedDy);
+                }
             }
             else if (Input.GetMouseButtonUp(0))
             {
+                if (pointerDown && !swipeJump && !pointerMoved && (Time.unscaledTime - pointerDownTime) < 0.4f)
+                {
+                    TryJump();
+                }
                 pointerDown = false;
                 dragAccum = 0f;
+                dragAccumY = 0f;
             }
         }
 
@@ -226,6 +362,10 @@ public class PlayerController : MonoBehaviour
         if (Input.GetKeyDown(KeyCode.RightArrow) || Input.GetKeyDown(KeyCode.D))
         {
             ChangeLane(1);
+        }
+        if (Input.GetKeyDown(KeyCode.UpArrow) || Input.GetKeyDown(KeyCode.W) || Input.GetKeyDown(KeyCode.Space))
+        {
+            TryJump();
         }
     }
 
@@ -241,6 +381,20 @@ public class PlayerController : MonoBehaviour
         {
             ChangeLane(-1);
             dragAccum = 0f;
+        }
+    }
+
+    private void AccumulateVerticalDrag(float normalizedDy)
+    {
+        dragAccumY += normalizedDy;
+        if (dragAccumY >= swipeUpThreshold)
+        {
+            dragAccumY = 0f;
+            TryJump();
+        }
+        else if (dragAccumY < -swipeUpThreshold)
+        {
+            dragAccumY = 0f;
         }
     }
 
@@ -274,7 +428,7 @@ public class PlayerController : MonoBehaviour
             return;
         }
 
-        if (running)
+        if (running && grounded)
         {
             hopTime += Time.deltaTime * hopSpeed;
             float hop = Mathf.Abs(Mathf.Sin(hopTime)) * hopHeight;
@@ -350,11 +504,17 @@ public class PlayerController : MonoBehaviour
 
     /// <summary>
     /// Called by ObstacleMover after its swept z-interval overlaps the player's z-span.
-    /// Returns true when the hit was accepted (not invulnerable / not dead).
+    /// Both the lane X and the obstacle height are compared in logical space (no curve error).
+    /// Fever mode makes Kiki invincible (obstacles pass through) and a jump above the obstacle
+    /// top clears it. Returns true when the hit was accepted.
     /// </summary>
-    public bool TryHitObstacle(float obstacleX, float obstacleHalfWidth, float obstacleZ, float obstacleHalfDepth)
+    public bool TryHitObstacle(float obstacleLogicalX, float obstacleHalfWidth, float obstacleLogicalZ, float obstacleHalfDepth, float obstacleTopHeight)
     {
         if (isDead || GameManager.Instance == null || GameManager.Instance.CurrentState != GameState.Playing)
+        {
+            return false;
+        }
+        if (GameManager.Instance.FeverActive)
         {
             return false;
         }
@@ -362,11 +522,15 @@ public class PlayerController : MonoBehaviour
         {
             return false;
         }
-        if (Mathf.Abs(X - obstacleX) > HalfWidth + obstacleHalfWidth)
+        if (currentY > obstacleTopHeight - 0.06f)
         {
             return false;
         }
-        if (Mathf.Abs(Z - obstacleZ) > HalfDepth + obstacleHalfDepth)
+        if (Mathf.Abs(LogicalX - obstacleLogicalX) > HalfWidth + obstacleHalfWidth)
+        {
+            return false;
+        }
+        if (Mathf.Abs(Z - obstacleLogicalZ) > HalfDepth + obstacleHalfDepth)
         {
             return false;
         }

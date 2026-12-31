@@ -12,7 +12,8 @@ public enum GameState
 
 /// <summary>
 /// Central game flow: Ready -> Playing -> (Paused) -> GameOver, score/coins/hearts,
-/// dirty-checked HUD updates (review #6), 60fps + portrait orientation enforcement.
+/// dirty-checked HUD updates (review #6), 60fps + portrait orientation enforcement,
+/// fever gauge/mode (seq 645), settings-driven jump hint, safe-area friendly HUD.
 /// </summary>
 public class GameManager : MonoBehaviour
 {
@@ -33,12 +34,22 @@ public class GameManager : MonoBehaviour
     [Header("Hearts")]
     [SerializeField] private int maxHearts = 3;
 
+    [Header("Fever")]
+    [SerializeField] private float feverCoinGain = 5.5f;
+    [SerializeField] private float feverDodgeGain = 7f;
+    [SerializeField] private float feverDuration = 8f;
+    [SerializeField] private float feverSpeedBoost = 1.16f;
+    [SerializeField] private float feverScoreMultiplier = 2f;
+    [SerializeField] private int feverCoinBonus = 50;
+    [SerializeField] private int feverDodgeBonus = 15;
+
     [Header("References")]
     [SerializeField] private CameraController cameraController;
     [SerializeField] private PlayerController playerController;
     [SerializeField] private ObstacleSpawner obstacleSpawner;
     [SerializeField] private SoundFx soundFx;
     [SerializeField] private ParticleSystem coinSparkleFx;
+    [SerializeField] private Renderer feverAuraRenderer;
 
     [Header("HUD")]
     [SerializeField] private Text scoreText;
@@ -46,6 +57,10 @@ public class GameManager : MonoBehaviour
     [SerializeField] private Text coinText;
     [SerializeField] private GameObject hudScores;
     [SerializeField] private Image[] heartIcons;
+    [SerializeField] private Image feverFill;
+    [SerializeField] private Text feverText;
+    [SerializeField] private GameObject jumpHint;
+    [SerializeField] private Text jumpHintLabel;
     [SerializeField] private GameObject readyPanel;
     [SerializeField] private GameObject gameOverPanel;
     [SerializeField] private GameObject pausePanel;
@@ -65,8 +80,19 @@ public class GameManager : MonoBehaviour
     public float DifficultyT { get; private set; }
     /// <summary>Cumulative distance travelled while playing — drives the 3D track curvature phase.</summary>
     public float Travelled { get; private set; }
+    /// <summary>Fever gauge 0..100.</summary>
+    public float FeverGauge { get; private set; }
+    public bool FeverActive { get; private set; }
+    public float FeverTimeLeft { get; private set; }
     public PlayerController Player { get { return playerController; } }
     public CameraController CameraController { get { return cameraController; } }
+    public SoundFx Sfx { get { return soundFx; } }
+
+    /// <summary>World scroll speed (obstacles/coins/road/scenery) including the fever boost.</summary>
+    public float WorldSpeed
+    {
+        get { return CurrentSpeed * (FeverActive ? feverSpeedBoost : 1f); }
+    }
 
     private float scoreFloat;
     private float elapsedPlayingTime;
@@ -76,6 +102,12 @@ public class GameManager : MonoBehaviour
     private int lastCoins = -1;
     private int lastHearts = -1;
     private int lastBest = -1;
+    private int lastFeverPct = -1;
+    private bool lastFeverActive;
+
+    private MaterialPropertyBlock auraBlock;
+    private Vector3 auraBaseScale = Vector3.one;
+    private bool auraBaseCached;
 
     private void Awake()
     {
@@ -126,6 +158,9 @@ public class GameManager : MonoBehaviour
         DifficultyT = 0f;
         Travelled = 0f;
         CurrentSpeed = readyScrollSpeed;
+        FeverGauge = 0f;
+        FeverActive = false;
+        FeverTimeLeft = 0f;
 
         VibrationHelper.Init();
     }
@@ -154,8 +189,20 @@ public class GameManager : MonoBehaviour
             elapsedPlayingTime += dt;
             DifficultyT = Mathf.Clamp01(elapsedPlayingTime / Mathf.Max(0.01f, speedRampSeconds));
             CurrentSpeed = Mathf.Lerp(baseSpeed, maxSpeed, DifficultyT);
-            Travelled += CurrentSpeed * dt;
-            scoreFloat += CurrentSpeed * dt * scorePerMeter;
+
+            if (FeverActive)
+            {
+                FeverTimeLeft -= dt;
+                if (FeverTimeLeft <= 0f)
+                {
+                    EndFever();
+                }
+            }
+
+            float world = WorldSpeed;
+            Travelled += world * dt;
+            float scoreGain = world * dt * scorePerMeter * (FeverActive ? feverScoreMultiplier : 1f);
+            scoreFloat += scoreGain;
 
             int newScore = Mathf.FloorToInt(scoreFloat);
             if (newScore != CurrentScore)
@@ -197,6 +244,9 @@ public class GameManager : MonoBehaviour
         Hearts = maxHearts;
         CurrentSpeed = baseSpeed;
         Travelled = 0f;
+        FeverGauge = 0f;
+        FeverActive = false;
+        FeverTimeLeft = 0f;
 
         SetState(GameState.Playing);
         if (playerController != null)
@@ -241,6 +291,7 @@ public class GameManager : MonoBehaviour
         VibrationHelper.Tap();
         Time.timeScale = 1f;
         SetState(GameState.Playing);
+        RefreshHud(true);
         RefreshPanels();
     }
 
@@ -272,6 +323,12 @@ public class GameManager : MonoBehaviour
     public void CollectCoin(Vector3 worldPosition)
     {
         Coins++;
+        if (FeverActive)
+        {
+            // Fever coin bonus (+50 score per coin).
+            scoreFloat += feverCoinBonus;
+        }
+        AddFever(feverCoinGain);
         RefreshHud(false);
         if (soundFx != null)
         {
@@ -286,12 +343,65 @@ public class GameManager : MonoBehaviour
         }
     }
 
+    /// <summary>Called by ObstacleMover when an obstacle has passed the player without hitting.</summary>
+    public void NotifyObstaclePassed()
+    {
+        if (CurrentState != GameState.Playing)
+        {
+            return;
+        }
+        if (FeverActive)
+        {
+            scoreFloat += feverDodgeBonus;
+        }
+        AddFever(feverDodgeGain);
+    }
+
+    /// <summary>Adds fever gauge; reaching 100% starts the fever mode.</summary>
+    public void AddFever(float amount)
+    {
+        if (CurrentState != GameState.Playing || FeverActive || amount <= 0f)
+        {
+            return;
+        }
+        FeverGauge = Mathf.Clamp(FeverGauge + amount, 0f, 100f);
+        if (FeverGauge >= 100f)
+        {
+            StartFever();
+        }
+        RefreshHud(true);
+    }
+
+    private void StartFever()
+    {
+        FeverActive = true;
+        FeverTimeLeft = feverDuration;
+        FeverGauge = 100f;
+        if (soundFx != null)
+        {
+            soundFx.PlayFever();
+        }
+        VibrationHelper.Fever();
+        RefreshHud(true);
+    }
+
+    private void EndFever()
+    {
+        FeverActive = false;
+        FeverTimeLeft = 0f;
+        FeverGauge = 0f;
+        RefreshHud(true);
+    }
+
     public void GameOver()
     {
         if (CurrentState == GameState.GameOver)
         {
             return;
         }
+
+        FeverActive = false;
+        FeverTimeLeft = 0f;
 
         if (CurrentScore > BestScore)
         {
@@ -315,6 +425,20 @@ public class GameManager : MonoBehaviour
     private void SetState(GameState nextState)
     {
         CurrentState = nextState;
+    }
+
+    /// <summary>Public refresh for MenuController (e.g. after the jump-mode setting changed).</summary>
+    public void RefreshUi()
+    {
+        RefreshPanels();
+    }
+
+    public void PlayUiSound()
+    {
+        if (soundFx != null)
+        {
+            soundFx.PlayButton();
+        }
     }
 
     private void RefreshHud(bool force)
@@ -351,6 +475,54 @@ public class GameManager : MonoBehaviour
                     : new Color(0.72f, 0.74f, 0.82f, 0.45f);
             }
         }
+
+        int pct = Mathf.RoundToInt(FeverGauge);
+        if (force || pct != lastFeverPct || FeverActive != lastFeverActive)
+        {
+            lastFeverPct = pct;
+            lastFeverActive = FeverActive;
+            if (feverFill != null)
+            {
+                feverFill.fillAmount = Mathf.Clamp01(FeverGauge / 100f);
+            }
+            if (feverText != null)
+            {
+                feverText.text = FeverActive ? "ON!" : pct + "%";
+            }
+            UpdateFeverAura();
+        }
+    }
+
+    /// <summary>Translucent rainbow aura behind Kiki — brightness/size follow the fever gauge.</summary>
+    private void UpdateFeverAura()
+    {
+        if (feverAuraRenderer == null)
+        {
+            return;
+        }
+        if (!auraBaseCached)
+        {
+            auraBaseCached = true;
+            auraBaseScale = feverAuraRenderer.transform.localScale;
+        }
+        float gauge01 = Mathf.Clamp01(FeverGauge / 100f);
+        bool show = FeverActive || FeverGauge > 1.5f;
+        feverAuraRenderer.enabled = show;
+        if (!show)
+        {
+            feverAuraRenderer.transform.localScale = auraBaseScale * 0.85f;
+            return;
+        }
+        float alpha = FeverActive ? 0.60f : Mathf.Lerp(0.10f, 0.42f, gauge01);
+        if (auraBlock == null)
+        {
+            auraBlock = new MaterialPropertyBlock();
+        }
+        feverAuraRenderer.GetPropertyBlock(auraBlock);
+        auraBlock.SetColor("_BaseColor", new Color(1f, 1f, 1f, alpha));
+        feverAuraRenderer.SetPropertyBlock(auraBlock);
+        float scale = FeverActive ? 1.12f : Mathf.Lerp(0.88f, 1.04f, gauge01);
+        feverAuraRenderer.transform.localScale = auraBaseScale * scale;
     }
 
     private void RefreshPanels()
@@ -373,8 +545,16 @@ public class GameManager : MonoBehaviour
         }
         if (hudScores != null)
         {
-            // Hide the big top-centre score on GameOver so Kiki's face / game-over panel stay clean.
+            // Hide the top score card on GameOver so the result card is the only score shown.
             hudScores.SetActive(CurrentState != GameState.GameOver);
+        }
+        if (jumpHint != null)
+        {
+            jumpHint.SetActive(CurrentState == GameState.Playing);
+        }
+        if (jumpHintLabel != null)
+        {
+            jumpHintLabel.text = SettingsStore.SwipeJumpOn ? "위로 스와이프" : "화면 톡 치기";
         }
         if (finalScoreText != null)
         {
@@ -387,10 +567,10 @@ public class GameManager : MonoBehaviour
     }
 
     /// <summary>
-    /// Edit-mode helper used by NeonRunnerBuilder's optional in-editor screenshot capture.
+    /// Edit-mode helper used by NeonRunnerBuilder's in-editor screenshot capture.
     /// Syncs the HUD and panels to an arbitrary snapshot state without running Update().
     /// </summary>
-    public void EditorCaptureSetState(GameState state, int hearts, int coins, int score)
+    public void EditorCaptureSetState(GameState state, int hearts, int coins, int score, float feverGauge, bool feverActive)
     {
         CurrentState = state;
         Hearts = Mathf.Max(0, hearts);
@@ -398,6 +578,9 @@ public class GameManager : MonoBehaviour
         CurrentScore = score;
         scoreFloat = score;
         BestScore = Mathf.Max(BestScore, score);
+        FeverGauge = Mathf.Clamp(feverGauge, 0f, 100f);
+        FeverActive = feverActive;
+        FeverTimeLeft = feverActive ? feverDuration : 0f;
         RefreshHud(true);
         RefreshPanels();
     }

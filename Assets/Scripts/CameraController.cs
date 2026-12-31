@@ -92,8 +92,13 @@ public class CameraController : MonoBehaviour
         float logicalX = player != null ? player.LogicalX : (target != null ? target.position.x : 0f);
         float laneVel = player != null ? player.LaneVelocityNormalized : 0f;
         float speedT = (gm != null && state == GameState.Playing)
-            ? Mathf.Clamp01(Mathf.InverseLerp(13f, 24f, gm.CurrentSpeed))
+            ? Mathf.Clamp01(Mathf.InverseLerp(13f, 24f, gm.WorldSpeed))
             : 0f;
+        // Fever mode widens the FOV / quickens the stride for an extra sense of speed (seq 645 #9).
+        if (gm != null && state == GameState.Playing && gm.FeverActive)
+        {
+            speedT = Mathf.Clamp01(speedT + 0.30f);
+        }
 
         float unscaledDt = Mathf.Min(Time.unscaledDeltaTime, 0.05f);
 
@@ -164,9 +169,10 @@ public class CameraController : MonoBehaviour
         float camLogicalZ = orbitZ; // at eased=1 -> cos(180°)*chaseDistance = -chaseDistance
         float camHeight = Mathf.Lerp(frontHeight, chaseHeight, eased);
 
-        float bobAmt = bobAmplitude * speedT * eased;
+        // seq 640 #5: keep a base stride bob even at the start speed (speedT used to zero it out).
+        float bobAmt = bobAmplitude * Mathf.Lerp(0.55f, 1f, speedT) * eased;
         float bob = Mathf.Sin(bobTime) * bobAmt;
-        float sway = Mathf.Sin(bobTime * 0.5f) * swayAmplitude * speedT * eased;
+        float sway = Mathf.Sin(bobTime * 0.5f) * swayAmplitude * Mathf.Lerp(0.6f, 1f, speedT) * eased;
 
         Vector3 camWorld = TrackCurve.ToWorld(camLogicalX + sway, camHeight + bob, camLogicalZ);
 

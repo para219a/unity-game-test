@@ -1,20 +1,11 @@
 name: Build Android APK
 
 on:
+  # Daily single bundled release policy (2026-12-31): CI runs ONCE per day from the v* tag push.
+  # Pushing main with the same commit no longer starts a second build; use workflow_dispatch for ad-hoc builds.
   push:
-    branches:
-      - main
     tags:
       - 'v*'
-    paths:
-      - 'Assets/**'
-      - 'Packages/**'
-      - 'ProjectSettings/**'
-      - 'Tools/**'
-      - '.github/workflows/**'
-      - 'VERSION_CODE'
-      - 'README.md'
-      - '.gitignore'
   workflow_dispatch:
 
 # Contents write is required so tag pushes can upload the APK to a GitHub Release (review #9).
@@ -48,7 +39,7 @@ jobs:
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             APP_VERSION="${GITHUB_REF_NAME#v}"
           else
-            APP_VERSION="1.1.0-dev.${GITHUB_RUN_NUMBER}"
+            APP_VERSION="1.1.1-dev.${GITHUB_RUN_NUMBER}"
           fi
           APP_VERSION_CODE="$(tr -d '[:space:]' < VERSION_CODE)"
           echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"

@@ -127,7 +127,7 @@ public class ObstacleSpawner : MonoBehaviour
         }
 
         float dt = Time.deltaTime;
-        travelled += gm.CurrentSpeed * dt;
+        travelled += gm.WorldSpeed * dt;
 
         float t = gm.DifficultyT;
         float spacing = Mathf.Lerp(baseSpacing, minSpacing, t);
