@@ -81,6 +81,32 @@ public class MenuController : MonoBehaviour
     // v1.1.2: leaderboard auto-scroll (#4)
     private ScrollRect boardScroll;
 
+    // v1.1.3: the TOP-20 list viewport stretches between the podium and the bottom group (SafeArea linked).
+    private RectTransform boardListViewport;
+    private bool warnedExtremeSafeArea;
+    private bool settingsOpenedFromPause;
+
+    // v1.1.3: 10-character first-run board (Plumberry Plains Vol. 2).
+    private GameObject characterPanel;
+    private Image characterPortrait;
+    private RectTransform characterSpeciesChip;
+    private Text characterName;
+    private Text characterSpecies;
+    private Text characterTagline;
+    private Text characterFlavor;
+    private Text characterSummary;
+    private Text settingsCharacterLabel;
+    private Button[] characterTiles;
+    private RectTransform[] characterTileRings;
+    private RectTransform[] characterTileChecks;
+    private Text[] characterTileNames;
+    private GameObject characterCloseButton;
+    private GameObject characterDefaultBadge;
+    private int characterSelectedIndex;
+
+    // Portrait sprites for CharacterCatalog.All (assigned by NeonRunnerBuilder; may hold nulls on dev builds).
+    public Sprite[] characterPortraits;
+
     // v1.1.2: help card (#8)
     private const int HelpCardCount = 4;
     private static readonly string[] HelpHeadlines = new string[]
@@ -95,7 +121,7 @@ public class MenuController : MonoBehaviour
         "손가락을 왼쪽·오른쪽으로 밀면 길이 바뀌어요.\n점프는 위로 스와이프! 설정에서 '톡 치기'로도\n바꿀 수 있어요.",
         "코인을 먹으면 점수가 쑥쑥 올라요.\n나무상자·파란 콘·분홍 바리케이드를 피해요.\n부딪히면 하트가 하나씩 줄어요.",
         "코인을 먹고 장애물을 피하면 피버가 차요.\n가득 채우면 8초 동안 무적! 점수도 2배예요.",
-        "'내 점수 등록'을 누르면 순위표에 올라가요.\n닉네임은 '랜덤'을 눌러 바꿀 수 있어요."
+        "'내 점수 등록'을 누르면 순위표로 이동해요.\n닉네임을 확인하고 옆의 [등록]을 누르면 올라가요.\n닉네임은 '랜덤'을 눌러 바꿀 수 있어요."
     };
     private static readonly string[] HelpTips = new string[]
     {
@@ -132,13 +158,22 @@ public class MenuController : MonoBehaviour
         {
             helpPanel.SetActive(false);
         }
+        if (characterPanel != null)
+        {
+            characterPanel.SetActive(false);
+        }
     }
 
     private void Start()
     {
         EnsureRefs();
-        // v1.1.2 #8: show the 4-card help guide once on the very first launch.
-        if (!SettingsStore.HelpSeen)
+        // v1.1.3: first launch starts with the 10-character board; after choosing, the help guide (once)
+        // and then the title. Later launches keep the saved character (KIKI_CHARACTER).
+        if (!SettingsStore.HasChosenCharacter)
+        {
+            ShowCharacterSelect(true);
+        }
+        else if (!SettingsStore.HelpSeen)
         {
             SettingsStore.HelpSeen = true;
             ShowHelp(0);
@@ -283,6 +318,37 @@ public class MenuController : MonoBehaviour
             Transform dot = FindDeep(transform, "HelpDot" + i);
             helpDots[i] = dot != null ? dot.GetComponent<Image>() : null;
         }
+
+        boardListViewport = FindComponent<RectTransform>("BoardList");
+        settingsCharacterLabel = FindComponent<Text>("SettingsCharacterLabel");
+
+        // v1.1.3: character board widgets (built by NeonRunnerBuilder.BuildCharacterPanelUi).
+        characterPanel = FindPanel("CharacterPanel");
+        characterPortrait = FindComponent<Image>("CharacterPortraitArt");
+        characterSpeciesChip = FindComponent<RectTransform>("CharacterSpeciesChip");
+        characterName = FindComponent<Text>("CharacterName");
+        characterSpecies = FindComponent<Text>("CharacterSpecies");
+        characterTagline = FindComponent<Text>("CharacterTagline");
+        characterFlavor = FindComponent<Text>("CharacterFlavor");
+        characterSummary = FindComponent<Text>("CharacterSummary");
+        characterCloseButton = FindPanel("CharacterCloseButton");
+        characterDefaultBadge = FindPanel("CharacterDefaultBadge");
+        characterTiles = new Button[CharacterCatalog.Count];
+        characterTileRings = new RectTransform[CharacterCatalog.Count];
+        characterTileChecks = new RectTransform[CharacterCatalog.Count];
+        characterTileNames = new Text[CharacterCatalog.Count];
+        for (int i = 0; i < CharacterCatalog.Count; i++)
+        {
+            characterTiles[i] = FindComponent<Button>("CharacterTile" + i);
+            characterTileRings[i] = FindComponent<RectTransform>("CharacterTileRing" + i);
+            characterTileChecks[i] = FindComponent<RectTransform>("CharacterTileCheck" + i);
+            characterTileNames[i] = FindComponent<Text>("CharacterTileName" + i);
+            if (characterTiles[i] != null)
+            {
+                int tileIndex = i;
+                characterTiles[i].onClick.AddListener(delegate { OnCharacterTileSelected(tileIndex); });
+            }
+        }
     }
 
     private static Text FindLabel(Button button)
@@ -320,6 +386,10 @@ public class MenuController : MonoBehaviour
         }
         UpdateSliderEnabledVisual(SettingsStore.BgmOn, bgmSlider, bgmFill, bgmHandle);
         UpdateSliderEnabledVisual(SettingsStore.SfxOn, sfxSlider, sfxFill, sfxHandle);
+        if (settingsCharacterLabel != null)
+        {
+            settingsCharacterLabel.text = "캐릭터 변경 · 지금: " + CharacterCatalog.Get(SettingsStore.SelectedCharacter).displayName;
+        }
         SyncNicknameFieldsFromStore();
     }
 
@@ -371,6 +441,11 @@ public class MenuController : MonoBehaviour
         {
             helpPanel.SetActive(false);
         }
+        if (characterPanel != null)
+        {
+            characterPanel.SetActive(false);
+        }
+        settingsOpenedFromPause = gameManager != null && gameManager.CurrentState == GameState.Paused;
         if (settingsPanel != null)
         {
             settingsPanel.SetActive(true);
@@ -382,9 +457,15 @@ public class MenuController : MonoBehaviour
     public void OnCloseSettings()
     {
         EnsureRefs();
+        settingsOpenedFromPause = false;
         if (settingsPanel != null)
         {
             settingsPanel.SetActive(false);
+        }
+        // v1.1.3 (#50095, #50143): re-assert the canvas/safe-area/camera/panel state after closing settings.
+        if (gameManager != null)
+        {
+            gameManager.RecoverViewState("OnCloseSettings");
         }
         PlayUiSound();
     }
@@ -430,6 +511,9 @@ public class MenuController : MonoBehaviour
         if (gameManager != null)
         {
             gameManager.RefreshUi();
+            // v1.1.3 (#50095, #50143): toggling the jump option while paused could leave the whole
+            // play view clipped/blank on real devices — re-assert the view state right after the toggle.
+            gameManager.RecoverViewState("OnSwipeJumpToggle");
         }
         PlayUiSound();
     }
@@ -474,6 +558,10 @@ public class MenuController : MonoBehaviour
         {
             helpPanel.SetActive(false);
         }
+        if (characterPanel != null)
+        {
+            characterPanel.SetActive(false);
+        }
         if (leaderboardPanel != null)
         {
             leaderboardPanel.SetActive(true);
@@ -483,6 +571,21 @@ public class MenuController : MonoBehaviour
         RefreshLeaderboardHeader();
         PlayUiSound();
         StartCoroutine(FetchLeaderboardRoutine());
+    }
+
+    /// <summary>
+    /// v1.1.3 (#50095, #50164): the game-over "내 점수 등록" button no longer POSTs immediately. It only
+    /// opens the score board where the nickname can be checked/edited before pressing the [등록] button
+    /// next to the nickname field (OnSubmitScorePressed still does the single POST, guarded by submittedForRun).
+    /// </summary>
+    public void OnGoToSubmitScore()
+    {
+        EnsureRefs();
+        OnOpenLeaderboard();
+        stickyStatus = submittedForRun
+            ? "이미 등록했어요 · 다시 달리면 새 점수를 등록할 수 있어요"
+            : "닉네임을 확인한 뒤 옆의 [등록] 버튼을 눌러 주세요";
+        SetStatus(stickyStatus, true);
     }
 
     public void OnCloseLeaderboard()
@@ -583,7 +686,7 @@ public class MenuController : MonoBehaviour
         }
         if (boardSubmitLabel != null)
         {
-            boardSubmitLabel.text = "내 점수 등록";
+            boardSubmitLabel.text = "등록";
         }
     }
 
@@ -855,13 +958,41 @@ public class MenuController : MonoBehaviour
             }
         }
 
-        // v1.1.2 #4: auto-scroll so my highlighted row (rank 4..20) is visible on the first screen
-        // (rank 12 used to sit below the fold with rank 11 cut off).
+        // v1.1.3: the TOP-20 list stretches between the podium and the bottom group (SafeArea linked).
+        // Top is fixed at -965; the bottom is +434 (+500 while the pinned own row is visible at 434..490).
+        float listBottom = showPinned ? 500f : 434f;
+        RectTransform boardRect = leaderboardPanel != null ? leaderboardPanel.GetComponent<RectTransform>() : null;
+        float safeHeight = boardRect != null ? boardRect.rect.height : 0f;
+        if (boardListViewport != null)
+        {
+            // Defensive: with an extreme inset (safe height < 965 + 434 + 160 = 1559) the viewport would be
+            // shorter than 160px, so clamp the bottom offset to keep at least 160px of list visible.
+            if (safeHeight > 1f && safeHeight - 965f - 160f < listBottom)
+            {
+                float clamped = Mathf.Max(60f, safeHeight - 965f - 160f);
+                if (!warnedExtremeSafeArea)
+                {
+                    warnedExtremeSafeArea = true;
+                    Debug.LogWarning("[MenuController] Extreme safe-area height " + safeHeight.ToString("F0")
+                        + " — leaderboard list bottom clamped from " + listBottom + " to " + clamped + ".");
+                }
+                listBottom = clamped;
+            }
+            boardListViewport.offsetMin = new Vector2(-500f, listBottom);
+        }
+
+        // v1.1.2 #4 / v1.1.3: auto-scroll so my highlighted row (rank 4..20) is visible on the first screen.
+        // The viewport height is measured (stretch anchors): 257px on a 1656px SafeArea, 521px on 1920px.
         if (boardScroll != null)
         {
+            Canvas.ForceUpdateCanvases();
             const float rowStep = 64f;
             const float rowBlock = 56f;
-            const float viewportHeight = 470f;
+            float viewportHeight = boardListViewport != null ? boardListViewport.rect.height : 470f;
+            if (viewportHeight < 1f)
+            {
+                viewportHeight = 470f;
+            }
             float contentHeight = ListRowCount * rowStep;
             float maxOffset = Mathf.Max(0f, contentHeight - viewportHeight);
             float offset = 0f;
@@ -885,6 +1016,10 @@ public class MenuController : MonoBehaviour
         if (leaderboardPanel != null)
         {
             leaderboardPanel.SetActive(false);
+        }
+        if (characterPanel != null)
+        {
+            characterPanel.SetActive(false);
         }
         PlayUiSound();
         ShowHelp(0);
@@ -989,7 +1124,209 @@ public class MenuController : MonoBehaviour
         {
             leaderboardPanel.SetActive(false);
         }
+        if (characterPanel != null)
+        {
+            characterPanel.SetActive(false);
+        }
         ShowHelp(index);
+    }
+
+    // ------------------------------------------------------------------ character select (v1.1.3)
+
+    /// <summary>Shows the 10-character Plumberry board. firstRun = no X close button (first launch).</summary>
+    private void ShowCharacterSelect(bool firstRun)
+    {
+        EnsureRefs();
+        if (settingsPanel != null)
+        {
+            settingsPanel.SetActive(false);
+        }
+        if (leaderboardPanel != null)
+        {
+            leaderboardPanel.SetActive(false);
+        }
+        if (helpPanel != null)
+        {
+            helpPanel.SetActive(false);
+        }
+        if (characterCloseButton != null)
+        {
+            characterCloseButton.SetActive(!firstRun);
+        }
+        characterSelectedIndex = CharacterCatalog.IndexOrZero(SettingsStore.SelectedCharacter);
+        if (characterPanel != null)
+        {
+            characterPanel.SetActive(true);
+        }
+        RefreshCharacterPreview();
+    }
+
+    /// <summary>Opens the character board from the title "캐릭터" button or the settings card.</summary>
+    public void OnOpenCharacterSelect()
+    {
+        EnsureRefs();
+        PlayUiSound();
+        ShowCharacterSelect(false);
+    }
+
+    public void OnCloseCharacterSelect()
+    {
+        EnsureRefs();
+        if (characterPanel != null)
+        {
+            characterPanel.SetActive(false);
+        }
+        PlayUiSound();
+    }
+
+    public void OnCharacterTileSelected(int index)
+    {
+        EnsureRefs();
+        characterSelectedIndex = Mathf.Clamp(index, 0, CharacterCatalog.Count - 1);
+        RefreshCharacterPreview();
+        PlayUiSound();
+    }
+
+    /// <summary>Bottom "이 친구로 시작하기" button: saves the choice, applies it to the player model and
+    /// continues to the first-run help guide (once) or closes the board.</summary>
+    public void OnCharacterStart()
+    {
+        EnsureRefs();
+        int index = Mathf.Clamp(characterSelectedIndex, 0, CharacterCatalog.Count - 1);
+        string id = CharacterCatalog.All[index].id;
+        SettingsStore.SelectedCharacter = id;
+        if (gameManager != null)
+        {
+            gameManager.ApplyCharacter(id);
+        }
+        if (characterPanel != null)
+        {
+            characterPanel.SetActive(false);
+        }
+        PlayUiSound();
+        if (!SettingsStore.HelpSeen)
+        {
+            SettingsStore.HelpSeen = true;
+            ShowHelp(0);
+        }
+    }
+
+    private void RefreshCharacterPreview()
+    {
+        int index = Mathf.Clamp(characterSelectedIndex, 0, CharacterCatalog.Count - 1);
+        CharacterCatalog.Entry entry = CharacterCatalog.All[index];
+        if (characterPortrait != null)
+        {
+            Sprite sprite = (characterPortraits != null && index < characterPortraits.Length) ? characterPortraits[index] : null;
+            characterPortrait.sprite = sprite;
+            characterPortrait.color = sprite != null ? Color.white : new Color(1f, 0.86f, 0.92f, 1f);
+        }
+        if (characterName != null)
+        {
+            characterName.text = entry.displayName;
+        }
+        if (characterSpecies != null)
+        {
+            characterSpecies.text = entry.species;
+            if (characterSpeciesChip != null)
+            {
+                float nameWidth = characterName != null ? characterName.preferredWidth : 174f;
+                characterSpeciesChip.sizeDelta = new Vector2(Mathf.Max(96f, characterSpecies.preferredWidth + 40f), 45f);
+                // Top-left anchored row: name starts at x=471, absolute center y=372 (safe-top reference 120).
+                characterSpeciesChip.anchoredPosition = new Vector2(471f + nameWidth + 20f, -(372f - 120f));
+            }
+        }
+        if (characterTagline != null)
+        {
+            characterTagline.text = entry.tagline;
+        }
+        if (characterFlavor != null)
+        {
+            characterFlavor.text = entry.flavor;
+        }
+        if (characterSummary != null)
+        {
+            characterSummary.text = "선택한 친구 · " + entry.displayName + " (" + entry.species + (entry.isDefault ? " · 기본" : "") + ")";
+        }
+        if (characterDefaultBadge != null)
+        {
+            characterDefaultBadge.SetActive(entry.isDefault);
+        }
+        for (int i = 0; i < CharacterCatalog.Count; i++)
+        {
+            bool selected = i == index;
+            if (characterTileRings != null && characterTileRings[i] != null)
+            {
+                characterTileRings[i].gameObject.SetActive(selected);
+            }
+            if (characterTileChecks != null && characterTileChecks[i] != null)
+            {
+                characterTileChecks[i].gameObject.SetActive(selected);
+            }
+            if (characterTileNames != null && characterTileNames[i] != null)
+            {
+                characterTileNames[i].color = selected ? new Color(0.93f, 0.30f, 0.55f, 1f) : new Color(0.36f, 0.25f, 0.33f, 1f);
+            }
+        }
+    }
+
+    /// <summary>Edit-mode capture helper: shows the character board with tile `index` selected (mockup look).</summary>
+    public void EditorCaptureShowCharacter(int index)
+    {
+        EnsureRefs();
+        if (settingsPanel != null)
+        {
+            settingsPanel.SetActive(false);
+        }
+        if (leaderboardPanel != null)
+        {
+            leaderboardPanel.SetActive(false);
+        }
+        if (helpPanel != null)
+        {
+            helpPanel.SetActive(false);
+        }
+        if (characterCloseButton != null)
+        {
+            characterCloseButton.SetActive(true);
+        }
+        characterSelectedIndex = Mathf.Clamp(index, 0, CharacterCatalog.Count - 1);
+        if (characterPanel != null)
+        {
+            characterPanel.SetActive(true);
+        }
+        RefreshCharacterPreview();
+    }
+
+    /// <summary>
+    /// v1.1.3 (#50095, #50143): force PausePanel/SettingsPanel visibility back to a consistent state after
+    /// pause-menu transitions and log it. PausePanel is shown only while Paused; a settings popup opened
+    /// from the pause menu never survives leaving the Paused state.
+    /// </summary>
+    public void EnsurePanelState(string context)
+    {
+        EnsureRefs();
+        GameState state = gameManager != null ? gameManager.CurrentState : GameState.Ready;
+        GameObject pausePanel = FindPanel("PausePanel");
+        bool wantPause = state == GameState.Paused;
+        if (pausePanel != null && pausePanel.activeSelf != wantPause)
+        {
+            pausePanel.SetActive(wantPause);
+        }
+        if (state != GameState.Paused && settingsOpenedFromPause && settingsPanel != null && settingsPanel.activeSelf)
+        {
+            settingsPanel.SetActive(false);
+        }
+        if (state != GameState.Paused)
+        {
+            settingsOpenedFromPause = false;
+        }
+        Debug.Log("[MenuController] " + context + " state=" + state
+            + " panels=[pause=" + (pausePanel != null && pausePanel.activeSelf)
+            + ", settings=" + (settingsPanel != null && settingsPanel.activeSelf)
+            + ", character=" + (characterPanel != null && characterPanel.activeSelf)
+            + ", board=" + (leaderboardPanel != null && leaderboardPanel.activeSelf)
+            + ", help=" + (helpPanel != null && helpPanel.activeSelf) + "]");
     }
 
     // ------------------------------------------------------------------ editor capture helpers
@@ -1003,9 +1340,21 @@ public class MenuController : MonoBehaviour
         {
             leaderboardPanel.SetActive(false);
         }
+        if (characterPanel != null)
+        {
+            characterPanel.SetActive(false);
+        }
+        if (helpPanel != null)
+        {
+            helpPanel.SetActive(false);
+        }
         if (settingsPanel != null)
         {
             settingsPanel.SetActive(true);
+        }
+        if (settingsCharacterLabel != null)
+        {
+            settingsCharacterLabel.text = "캐릭터 변경 · 지금: " + CharacterCatalog.Get(SettingsStore.SelectedCharacter).displayName;
         }
         ApplyToggle(bgmToggle, true);
         ApplyToggle(sfxToggle, false);
@@ -1044,6 +1393,14 @@ public class MenuController : MonoBehaviour
         if (settingsPanel != null)
         {
             settingsPanel.SetActive(false);
+        }
+        if (characterPanel != null)
+        {
+            characterPanel.SetActive(false);
+        }
+        if (helpPanel != null)
+        {
+            helpPanel.SetActive(false);
         }
         if (leaderboardPanel != null)
         {
@@ -1105,6 +1462,10 @@ public class MenuController : MonoBehaviour
         if (helpPanel != null)
         {
             helpPanel.SetActive(false);
+        }
+        if (characterPanel != null)
+        {
+            characterPanel.SetActive(false);
         }
         if (leaderboardStatusText != null)
         {

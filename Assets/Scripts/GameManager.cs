@@ -165,6 +165,22 @@ public class GameManager : MonoBehaviour
         FeverTimeLeft = 0f;
 
         VibrationHelper.Init();
+
+        // v1.1.3: restore the Plumberry character chosen on the character board (defaults to Kiki).
+        ApplyCharacter(SettingsStore.SelectedCharacter);
+    }
+
+    /// <summary>Applies the chosen Plumberry character id (v1.1.3) to the player model/animator.</summary>
+    public void ApplyCharacter(string characterId)
+    {
+        if (playerController == null)
+        {
+            playerController = FindObjectOfType<PlayerController>();
+        }
+        if (playerController != null)
+        {
+            playerController.ApplyCharacter(CharacterCatalog.IndexOrZero(characterId));
+        }
     }
 
     private void Start()
@@ -312,6 +328,65 @@ public class GameManager : MonoBehaviour
         SetState(GameState.Playing);
         RefreshHud(true);
         RefreshPanels();
+        // v1.1.3 (#50095, #50143): after toggling the jump option in the pause menu the play view could
+        // come back clipped/blank — re-assert the canvas/safe-area/camera/panel invariants on resume.
+        RecoverViewState("OnResumePressed");
+    }
+
+    /// <summary>
+    /// v1.1.3 (#50095, #50143): real-device reports said that changing the jump option while paused could
+    /// leave the whole play view clipped or blank after closing the settings. Nothing here changes normal
+    /// play — it only re-asserts the canvas/safe-area/camera/panel invariants and logs diagnostics.
+    /// </summary>
+    public void RecoverViewState(string context)
+    {
+        Canvas.ForceUpdateCanvases();
+        SafeAreaFitter.ApplyAll();
+
+        Camera cam = cameraController != null ? cameraController.GetComponent<Camera>() : null;
+        if (cam == null)
+        {
+            cam = Camera.main;
+        }
+        if (cam != null)
+        {
+            cam.enabled = true;
+            cam.rect = new Rect(0f, 0f, 1f, 1f);
+            cam.orthographic = false;
+            float fov = cam.fieldOfView;
+            if (float.IsNaN(fov) || float.IsInfinity(fov) || fov < 10f || fov > 120f)
+            {
+                cam.fieldOfView = 50f;
+            }
+        }
+
+        Canvas canvas = FindObjectOfType<Canvas>();
+        if (canvas != null)
+        {
+            canvas.enabled = true;
+            canvas.transform.localScale = Vector3.one;
+            canvas.transform.localPosition = Vector3.zero;
+            canvas.transform.localRotation = Quaternion.identity;
+        }
+
+        RefreshPanels();
+        if (menuController == null)
+        {
+            menuController = FindObjectOfType<MenuController>();
+        }
+        if (menuController != null)
+        {
+            menuController.EnsurePanelState(context);
+        }
+
+        Debug.Log("[GameManager] " + context
+            + " Screen=" + Screen.width + "x" + Screen.height
+            + " safeArea=" + Screen.safeArea
+            + " cam=" + (cam != null ? ("enabled=" + cam.enabled + " rect=" + cam.rect + " ortho=" + cam.orthographic + " fov=" + cam.fieldOfView.ToString("F1")) : "null")
+            + " canvas=" + (canvas != null ? ("enabled=" + canvas.enabled + " mode=" + canvas.renderMode + " scale=" + canvas.scaleFactor.ToString("F2")) : "null")
+            + " panels=[ready=" + (readyPanel != null && readyPanel.activeSelf)
+            + ", pause=" + (pausePanel != null && pausePanel.activeSelf)
+            + ", gameover=" + (gameOverPanel != null && gameOverPanel.activeSelf) + "]");
     }
 
     public void OnRestartPressed()

@@ -1,12 +1,23 @@
-# unity-game-test — Kiki Rabbit Runner v1.1.2
+# unity-game-test — Kiki Rabbit Runner v1.1.3
 
 Unity 6 URP (6000.0.32f1) 세로형 파스텔 캐주얼 런게임입니다.
 하늘·무지개·구름·열기구·벚꽃 나무·풍차·분홍 지붕 성이 보이는 파스텔 분홍 도로 위에서
-**Plumberry Plains Vol. 2의 Kiki The Rabbit**(민트 가방 + 분홍 리본)가 달립니다.
+**Plumberry Plains Vol. 2의 10마리 캐릭터**(기본 Kiki The Rabbit) 중 고른 친구가 달립니다.
 
-- 패키지: `com.jinisoft.neonrunner` · 제품명 `Kiki Runner` · 버전 **1.1.2 (versionCode 4)**
+- 패키지: `com.jinisoft.neonrunner` · 제품명 `Kiki Runner` · 버전 **1.1.3 (versionCode 5)**
 - 세로 고정(Portrait), 60fps 목표, `Screen.safeArea` 기반 컷아웃 안전 영역 UI
 - 씬·UI·머티리얼·텍스처·프리팹·Animator 컨트롤러는 전부 `Assets/Editor/NeonRunnerBuilder.cs`가 빌드 시 코드로 생성
+
+## v1.1.3 변경 요약 (10종 캐릭터 첫 시작 선택 + 결함 4건 + 실기 제보 2건)
+
+1. **10종 캐릭터 첫 시작 선택** — `plumberry-plains-vol-2` 10마리(키키·브루노·어니·프레야·호머·올리·오슨·핍·포피·지니아)를 `Tools/fetch_kiki.py`가 CI 빌드 때 `Assets/Models/Characters/<id>/`로 받아옵니다(모델+@run/@idle/@pain+공식 `portrait.png`). `CharacterCatalog.cs` + `SettingsStore.SelectedCharacter/HasChosenCharacter(KIKI_CHARACTER)`, 첫 실행 시 캐릭터 보드 자동 노출, 타이틀 `캐릭터` 버튼·설정 `캐릭터 변경 · 지금: …` 버튼으로 재진입(재진입 시 X로 닫기), 하단 `이 친구로 시작하기`.
+2. **`04_leaderboard` SafeArea 겹침 수정** — `BoardList`를 상단 포디움↔하단 그룹 사이 stretch(`offsetMax.y -965 / offsetMin.y +434`, 뷰포트 = SafeArea − 1399 → 1656px에서 257px)로 바꾸고 `BoardPinnedRow`를 하단 고정(434)으로 옮겼습니다. 자동 스크롤은 실측 뷰포트 높이(`boardListViewport.rect.height`)로 계산해 1656px에서도 12위 강조줄·안내 문구·버튼이 0px 겹침으로 보입니다(안전 높이 < 1559px 극단 인셋은 160px 클램프+경고 1회).
+3. **`06_help` 카드 1/4 토끼 얼굴 Y축 반전 수정** — `PastelArt.CreateHelpIllustration1()`의 눈·광택·볼·코·입·fur 노치를 헤드 중심 기준 y 반전(142/146/116/124/112/109)으로 바로잡아 웃는 `ω` 입이 정방향입니다.
+4. **`02_running` 하트 아이콘 Y축 반전 수정** — `PastelArt.CreateHeartIcon()` `ny = (y - 63.5f) / 44f`(두 이파리 위·뾰족한 끝 아래, 광택 왼쪽 위).
+5. **캡처 SafeArea 시뮬레이션** — `SafeAreaFitter.EditorSafeAreaOverride/EditorScreenSizeOverride/ApplyAll()`, `-kikiCaptureSafeArea 120,144`(또는 `KIKI_CAPTURE_SAFEAREA`)로 1080×1920 캡처 7장(`01`~`06` + `07_character_select`)을 1656px SafeArea 상태로 렌더합니다.
+6. **일시정지 중 점프 옵션 변경 시 화면 잘림/미표시 방어 (#50095, #50143)** — `OnSwipeJumpToggle/OnCloseSettings/OnResumePressed`에서 `Canvas.ForceUpdateCanvases()`, `SafeAreaFitter.ApplyAll()`, 카메라(`enabled`, `rect=(0,0,1,1)`, `orthographic=false`, FOV NaN/범위 클램프), `PausePanel/SettingsPanel` 정합성 복구(`GameManager.RecoverViewState`, `MenuController.EnsurePanelState`) + `[GameManager]`/`[MenuController]` 진단 로그. `SafeAreaFitter`는 0/화면 밖 `safeArea`를 전체 화면으로 폴백합니다.
+7. **점수 등록 흐름 개선 (#50095, #50164)** — 게임오버 `내 점수 등록`은 POST 없이 순위/등록 화면으로 이동만 하고(`OnGoToSubmitScore`), 닉네임 입력칸 옆 `[등록]` 버튼(`BoardSubmitButton`)을 눌렀을 때만 1회 POST(`submittedForRun` 잠금 유지). 큰 버튼 줄은 `다시 달리기` 하나로 정리.
+8. **버전** — `VERSION_CODE` 4→5, `versionName` 1.1.3.
 
 ## 조작
 
@@ -75,15 +86,15 @@ Unity 6 URP (6000.0.32f1) 세로형 파스텔 캐주얼 런게임입니다.
 - **서명**: 전용 release 키스토어(`neonrunner`, RSA 2048, SHA-256 `F6:34:56:66:…:8F:E2:5C`)를
   GitHub Actions 시크릿 `ANDROID_KEYSTORE_BASE64` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_PASSWORD`로만 보관하고
   game-ci `androidKeystoreName`/`androidKeystoreBase64`/`androidKeystorePass`/`androidKeyaliasName`/`androidKeyaliasPass` 입력으로 전달(저장소에 커밋하지 않음). 태그 푸시면 `kiki-runner-apk` 아티팩트와 GitHub Release에 APK를 자동 업로드합니다.
-- **에디터 캡처**(1080×1920, `builds/screenshots/` 아티팩트 `kiki-runner-screenshots`): `01_title.png`, `02_running.png`, `03_settings.png`, `04_leaderboard.png`, `05_gameover.png` — 빌드 전 `TryCaptureScreenshots()`가 `Camera.Render()`로 렌더(순위/설정 캡처는 네트워크 없이 확인용 샘플 데이터).
+- **에디터 캡처**(1080×1920, `builds/screenshots/` 아티팩트 `kiki-runner-screenshots`): `01_title.png`, `02_running.png`, `03_settings.png`, `04_leaderboard.png`, `05_gameover.png`, `06_help.png`, `07_character_select.png` — 빌드 전 `TryCaptureScreenshots()`가 `Camera.Render()`로 렌더(순위/설정/캐릭터 캡처는 네트워크 없이 확인용 샘플 데이터). v1.1.3부터 `-kikiCaptureSafeArea 120,144`로 40dp/48dp 인셋의 1656px SafeArea를 시뮬레이션합니다.
 - Unity 라이선스(`UNITY_LICENSE` .ulf) 만료일: **2027-01-08** — 만료 전 재활성화 필요.
 
-## Kiki The Rabbit 라이선스
+## Plumberry Plains Vol. 2 라이선스
 
 - 출처: [Plumberry Plains Vol. 2 — ChibiPup](https://chibipup.itch.io/plumberry-plains-vol-2-even-more-free-animal-friends-for-your-village)
 - 상업용·수정·빌드 임베드 허용 / **원본 파일 재배포 금지**
-- 이 저장소는 공개이므로 원본 FBX를 커밋하지 않고, CI 빌드 단계에서 `Tools/fetch_kiki.py`가 itch.io 공식 무료 다운로드로
-  받아 `Assets/Models/Kiki/`에 넣은 뒤 빌드합니다(APK에만 컴파일 임베드). 자세한 내용은 `Assets/Models/Kiki/ATTRIBUTION.md`.
+- 이 저장소는 공개이므로 원본 FBX/PNG를 커밋하지 않고, CI 빌드 단계에서 `Tools/fetch_kiki.py`가 itch.io 공식 무료 다운로드로
+  받아 `Assets/Models/Characters/<id>/`에 넣은 뒤 빌드합니다(APK에만 컴파일 임베드). 자세한 내용은 `Assets/Models/Characters/ATTRIBUTION.md`.
 - BGM/SFX는 모두 코드로 합성한 자체 생성 음원이라 외부 라이선스가 없습니다.
 
 ## 스크립트 구성 (`Assets/Scripts/`)
@@ -103,9 +114,10 @@ Unity 6 URP (6000.0.32f1) 세로형 파스텔 캐주얼 런게임입니다.
 | `RoadScroller.cs` | 도로·연석 UV 스크롤(플레이어 쪽으로 흐르는 방향, `Mathf.Repeat(offset, 1f)`) |
 | `SoundFx.cs` | 런타임 합성 SFX + **파스텔 BGM 루프**, BGM/SFX 분리 볼륨, 무음·진동 링거 모드 대응 |
 | `VibrationHelper.cs` | Android Vibrator 짧은 진동(코인·점프·피버) + `Handheld.Vibrate()`(충돌), `진동` 설정 반영 |
-| `SettingsStore.cs` | BGM/SFX/진동/점프 방식/닉네임/마지막 등록 기록 PlayerPrefs 저장 |
+| `SettingsStore.cs` | BGM/SFX/진동/점프 방식/닉네임/마지막 등록 기록/선택 캐릭터(`KIKI_CHARACTER`) PlayerPrefs 저장 |
+| `CharacterCatalog.cs` | Plumberry Plains Vol. 2 10종 캐릭터 카탈로그(id·모델 폴더·이름·종족·성격·기본 여부) |
 | `LeaderboardClient.cs` | jini-talk Worker v1.0.50 `/api/rabbit-run/scores` 등록·조회(UnityWebRequest, 오류 안내) |
-| `MenuController.cs` | 설정 팝업 + 순위 화면(B안) + 점수 등록/랜덤 닉네임/내 순위 표시 |
+| `MenuController.cs` | 설정 팝업 + 순위 화면(B안) + 점수 등록/랜덤 닉네임/내 순위 표시 + 10종 캐릭터 보드(v1.1.3) |
 | `SwitchToggle.cs` | 설정 팝업의 알약형 ON/OFF 스위치 |
 | `SafeAreaFitter.cs` | `Screen.safeArea`에 맞춘 컷아웃 안전 영역 컨테이너 |
 | `WindmillSpinner.cs` / `BalloonBobber.cs` | 풍차 날개 회전, 열기구 부유 |

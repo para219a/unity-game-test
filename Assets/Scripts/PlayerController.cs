@@ -30,6 +30,10 @@ public class PlayerController : MonoBehaviour
     [SerializeField] private float hopHeight = 0.055f;
     [SerializeField] private float hopSpeed = 14f;
 
+    [Header("Characters (v1.1.3 — 10 Plumberry characters)")]
+    [SerializeField] private GameObject[] characterModels = new GameObject[0];
+    [SerializeField] private Animator[] characterAnimators = new Animator[0];
+
     [Header("Collision")]
     [SerializeField] private float playerHalfWidth = 0.38f;
     [SerializeField] private float playerHalfDepth = 0.35f;
@@ -66,6 +70,7 @@ public class PlayerController : MonoBehaviour
     private float verticalVelocity;
     private bool grounded = true;
     private float jumpCooldownTimer;
+    private int currentStateHash = StateIdle;
 
     public bool IsDead => isDead;
     public float X => transform.position.x;
@@ -122,6 +127,48 @@ public class PlayerController : MonoBehaviour
     private float LaneX(int index)
     {
         return (index - (laneCount - 1) * 0.5f) * laneWidth;
+    }
+
+    /// <summary>
+    /// Shows one of the 10 Plumberry characters (v1.1.3) and swaps the animator to it, then re-plays the
+    /// current Idle/Run/Pain state. index = CharacterCatalog.All index; out-of-range falls back to 0 (Kiki).
+    /// </summary>
+    public void ApplyCharacter(int index)
+    {
+        if (characterModels == null || characterModels.Length == 0)
+        {
+            return;
+        }
+        if (index < 0 || index >= characterModels.Length)
+        {
+            index = 0;
+        }
+        for (int i = 0; i < characterModels.Length; i++)
+        {
+            if (characterModels[i] == null)
+            {
+                continue;
+            }
+            bool active = i == index;
+            if (characterModels[i].activeSelf != active)
+            {
+                characterModels[i].SetActive(active);
+            }
+        }
+        if (characterAnimators != null && index < characterAnimators.Length && characterAnimators[index] != null)
+        {
+            kikiAnimator = characterAnimators[index];
+        }
+        // A previous invulnerability blink may have left renderers disabled; make the chosen model visible.
+        for (int i = 0; i < kikiRenderers.Count; i++)
+        {
+            if (kikiRenderers[i] != null)
+            {
+                kikiRenderers[i].enabled = true;
+            }
+        }
+        renderersVisible = true;
+        PlayAnim(currentStateHash);
     }
 
     public void OnGameStarted()
@@ -496,6 +543,7 @@ public class PlayerController : MonoBehaviour
 
     private void PlayAnim(int stateHash)
     {
+        currentStateHash = stateHash;
         if (kikiAnimator != null && kikiAnimator.runtimeAnimatorController != null)
         {
             kikiAnimator.Play(stateHash, 0, 0f);

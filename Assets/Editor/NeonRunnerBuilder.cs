@@ -33,12 +33,11 @@ namespace NeonRunner.Editor
         private const string MeshesFolder = "Assets/Meshes";
         private const string AnimationsFolder = "Assets/Animations";
         private const string FontsFolder = "Assets/Fonts";
-        private const string ModelsFolder = "Assets/Models/Kiki";
+        private const string ModelsFolder = "Assets/Models/Characters";
 
-        private const string KikiBasePath = ModelsFolder + "/kiki-the-rabbit.fbx";
-        private const string KikiRunPath = ModelsFolder + "/kiki-the-rabbit@run.fbx";
-        private const string KikiIdlePath = ModelsFolder + "/kiki-the-rabbit@idle.fbx";
-        private const string KikiPainPath = ModelsFolder + "/kiki-the-rabbit@pain.fbx";
+        // v1.1.3: 10 playable characters (Plumberry Plains Vol. 2) fetched into Assets/Models/Characters/<folder>/.
+        // The reference safe-top inset (status bar 40dp = 120px at 1080x1920) used by the capture layout.
+        private const float SafeTopRef = 120f;
 
         private const float LaneWidth = 2.1f;
         private const float RoadWidth = 8.4f;
@@ -64,12 +63,14 @@ namespace NeonRunner.Editor
 
         private sealed class KikiAssets
         {
+            public string id;
             public GameObject prefab;
             public AnimatorController controller;
             public Avatar avatar;
             public AnimationClip idleClip;
             public AnimationClip runClip;
             public AnimationClip painClip;
+            public Sprite portrait;
         }
 
         private sealed class SceneRefs
@@ -142,15 +143,28 @@ namespace NeonRunner.Editor
 
                 EnsureUrpPipeline();
 
-                KikiAssets kiki = ConfigureKikiAssets();
-                if (kiki.prefab == null && IsTagReleaseBuild())
+                KikiAssets[] characters = ConfigureCharacterAssets();
+                if (IsTagReleaseBuild())
                 {
-                    // seq 640 #4: tag releases must never ship the procedural placeholder rabbit.
-                    Debug.LogError("[NeonRunnerBuilder] Tag release build requires the real Kiki model in " + ModelsFolder + " — aborting (no placeholder fallback on release).");
-                    ExitOnlyInBatchMode(1);
-                    return;
+                    // seq 640 #4 / v1.1.3: tag releases must never ship the procedural placeholder animal.
+                    // All 10 Plumberry characters have to be present.
+                    List<string> missing = new List<string>();
+                    for (int i = 0; i < characters.Length; i++)
+                    {
+                        if (characters[i].prefab == null)
+                        {
+                            missing.Add(CharacterCatalog.All[i].id);
+                        }
+                    }
+                    if (missing.Count > 0)
+                    {
+                        Debug.LogError("[NeonRunnerBuilder] Tag release build requires all 10 Plumberry characters in " + ModelsFolder
+                            + " — missing: " + string.Join(", ", missing.ToArray()) + " — aborting (no placeholder fallback on release).");
+                        ExitOnlyInBatchMode(1);
+                        return;
+                    }
                 }
-                SceneRefs refs = BuildScene(kiki);
+                SceneRefs refs = BuildScene(characters);
 
                 if (!EditorSceneManager.SaveScene(refs.scene, ScenePath))
                 {
@@ -243,13 +257,13 @@ namespace NeonRunner.Editor
             string version = GetEnvOr("APP_VERSION", GetCommandLineArg("-buildVersion"));
             if (string.IsNullOrEmpty(version))
             {
-                version = "1.1.2";
+                version = "1.1.3";
             }
             string codeArg = GetEnvOr("APP_VERSION_CODE", GetCommandLineArg("-androidVersionCode"));
             int versionCode;
             if (!int.TryParse(codeArg, out versionCode) || versionCode < 1)
             {
-                versionCode = 4;
+                versionCode = 5;
             }
             PlayerSettings.bundleVersion = version;
             PlayerSettings.Android.bundleVersionCode = versionCode;
@@ -348,30 +362,50 @@ namespace NeonRunner.Editor
             AssetDatabase.SaveAssets();
         }
 
-        // ------------------------------------------------------------------ Kiki model (Plumberry Plains Vol. 2)
+        // ------------------------------------------------------------------ characters (Plumberry Plains Vol. 2, 10 playable)
 
-        private static KikiAssets ConfigureKikiAssets()
+        /// <summary>Imports every Plumberry character (10) in CharacterCatalog order. Missing models are
+        /// reported per character: dev builds fall back to a procedural placeholder, tag releases abort.</summary>
+        private static KikiAssets[] ConfigureCharacterAssets()
+        {
+            KikiAssets[] result = new KikiAssets[CharacterCatalog.Count];
+            for (int i = 0; i < CharacterCatalog.Count; i++)
+            {
+                result[i] = ConfigureOneCharacter(CharacterCatalog.All[i]);
+            }
+            return result;
+        }
+
+        private static KikiAssets ConfigureOneCharacter(CharacterCatalog.Entry entry)
         {
             KikiAssets assets = new KikiAssets();
-            if (!File.Exists(KikiBasePath))
+            assets.id = entry.id;
+            string folder = CharacterCatalog.FolderOf(entry.id);
+            string dir = ModelsFolder + "/" + folder;
+            string basePath = dir + "/" + folder + ".fbx";
+            string runPath = dir + "/" + folder + "@run.fbx";
+            string idlePath = dir + "/" + folder + "@idle.fbx";
+            string painPath = dir + "/" + folder + "@pain.fbx";
+
+            if (!File.Exists(basePath))
             {
-                Debug.LogWarning("[NeonRunnerBuilder] Kiki model not found at " + KikiBasePath
-                    + " — using a procedural placeholder rabbit. Run Tools/fetch_kiki.py to install the real pack.");
+                Debug.LogWarning("[NeonRunnerBuilder] Character model not found at " + basePath
+                    + " — using a procedural placeholder. Run Tools/fetch_kiki.py to install the real pack.");
                 return assets;
             }
 
-            ConfigureKikiImporter(KikiBasePath, false, false);
-            ExtractKikiTextures();
-            ConfigureKikiImporter(KikiRunPath, true, true);
-            ConfigureKikiImporter(KikiIdlePath, true, true);
-            ConfigureKikiImporter(KikiPainPath, true, true);
+            ConfigureKikiImporter(basePath, false, false);
+            ExtractCharacterTextures(entry.id, folder, basePath);
+            ConfigureKikiImporter(runPath, true, true);
+            ConfigureKikiImporter(idlePath, true, true);
+            ConfigureKikiImporter(painPath, true, true);
 
-            assets.prefab = AssetDatabase.LoadAssetAtPath<GameObject>(KikiBasePath);
-            assets.idleClip = LoadFirstClip(KikiIdlePath);
-            assets.runClip = LoadFirstClip(KikiRunPath);
-            assets.painClip = LoadFirstClip(KikiPainPath);
+            assets.prefab = AssetDatabase.LoadAssetAtPath<GameObject>(basePath);
+            assets.idleClip = LoadFirstClip(idlePath);
+            assets.runClip = LoadFirstClip(runPath);
+            assets.painClip = LoadFirstClip(painPath);
 
-            UnityEngine.Object[] baseAssets = AssetDatabase.LoadAllAssetsAtPath(KikiBasePath);
+            UnityEngine.Object[] baseAssets = AssetDatabase.LoadAllAssetsAtPath(basePath);
             for (int i = 0; i < baseAssets.Length; i++)
             {
                 Avatar avatar = baseAssets[i] as Avatar;
@@ -383,11 +417,13 @@ namespace NeonRunner.Editor
             }
             if (assets.prefab == null)
             {
-                Debug.LogError("[NeonRunnerBuilder] Failed to load Kiki prefab at " + KikiBasePath);
+                Debug.LogError("[NeonRunnerBuilder] Failed to load character prefab at " + basePath);
                 return assets;
             }
 
-            string controllerPath = AnimationsFolder + "/Kiki.controller";
+            string controllerDir = AnimationsFolder + "/Characters";
+            EnsureFolder(controllerDir);
+            string controllerPath = controllerDir + "/" + entry.id + ".controller";
             if (AssetDatabase.LoadAssetAtPath<AnimatorController>(controllerPath) != null)
             {
                 AssetDatabase.DeleteAsset(controllerPath);
@@ -419,14 +455,16 @@ namespace NeonRunner.Editor
             AssetDatabase.SaveAssets();
 
             assets.controller = controller;
-            Debug.Log("[NeonRunnerBuilder] Kiki clips: idle=" + (assets.idleClip != null ? assets.idleClip.name + " (" + assets.idleClip.length.ToString("F2") + "s)" : "null")
+            assets.portrait = ConfigurePortraitSprite(dir + "/portrait.png");
+            Debug.Log("[NeonRunnerBuilder] Character " + entry.id + " (" + folder + ") clips: idle="
+                + (assets.idleClip != null ? assets.idleClip.name + " (" + assets.idleClip.length.ToString("F2") + "s)" : "null")
                 + ", run=" + (assets.runClip != null ? assets.runClip.name + " (" + assets.runClip.length.ToString("F2") + "s)" : "null")
-                + ", pain=" + (assets.painClip != null ? assets.painClip.name : "null"));
+                + ", pain=" + (assets.painClip != null ? assets.painClip.name : "null")
+                + ", portrait=" + (assets.portrait != null ? "ok" : "null"));
             return assets;
         }
 
-        private const string KikiTextureFolder = "Assets/Models/Kiki/Textures";
-        private static readonly Dictionary<string, Texture2D> KikiTextures = new Dictionary<string, Texture2D>();
+        private static readonly Dictionary<string, Dictionary<string, Texture2D>> CharacterTextures = new Dictionary<string, Dictionary<string, Texture2D>>();
 
         private static string NormalizeTextureKey(string value)
         {
@@ -443,50 +481,78 @@ namespace NeonRunner.Editor
             return lower.Replace(" ", "").Replace("-", "_");
         }
 
-        /// <summary>Extract the embedded FBX textures (critter_body/head/… PNGs) so Kiki is painted, not plain white.</summary>
-        private static void ExtractKikiTextures()
+        /// <summary>Extract one character's embedded FBX textures (critter_body/head/… PNGs) so it is painted, not plain white.</summary>
+        private static void ExtractCharacterTextures(string id, string folder, string basePath)
         {
-            KikiTextures.Clear();
-            EnsureFolder(KikiTextureFolder);
-            ModelImporter importer = AssetImporter.GetAtPath(KikiBasePath) as ModelImporter;
+            Dictionary<string, Texture2D> textures = new Dictionary<string, Texture2D>();
+            CharacterTextures[id] = textures;
+            string texFolder = ModelsFolder + "/" + folder + "/Textures";
+            EnsureFolder(texFolder);
+            ModelImporter importer = AssetImporter.GetAtPath(basePath) as ModelImporter;
             if (importer != null)
             {
                 try
                 {
-                    string abs = Path.GetFullPath(Path.Combine(Application.dataPath, "..", KikiTextureFolder));
+                    string abs = Path.GetFullPath(Path.Combine(Application.dataPath, "..", texFolder));
                     Directory.CreateDirectory(abs);
                     importer.ExtractTextures(abs);
                 }
                 catch (Exception ex)
                 {
-                    Debug.LogWarning("[NeonRunnerBuilder] ExtractTextures failed: " + ex.Message);
+                    Debug.LogWarning("[NeonRunnerBuilder] ExtractTextures failed for " + id + ": " + ex.Message);
                 }
             }
             AssetDatabase.Refresh();
-            string[] guids = AssetDatabase.FindAssets("t:Texture2D", new[] { KikiTextureFolder });
+            string[] guids = AssetDatabase.FindAssets("t:Texture2D", new[] { texFolder });
             for (int i = 0; i < guids.Length; i++)
             {
                 string p = AssetDatabase.GUIDToAssetPath(guids[i]);
                 Texture2D tex = AssetDatabase.LoadAssetAtPath<Texture2D>(p);
                 if (tex != null)
                 {
-                    KikiTextures[NormalizeTextureKey(tex.name)] = tex;
+                    textures[NormalizeTextureKey(tex.name)] = tex;
                 }
             }
-            UnityEngine.Object[] subs = AssetDatabase.LoadAllAssetsAtPath(KikiBasePath);
+            UnityEngine.Object[] subs = AssetDatabase.LoadAllAssetsAtPath(basePath);
             for (int i = 0; i < subs.Length; i++)
             {
                 Texture2D tex = subs[i] as Texture2D;
                 if (tex != null)
                 {
                     string key = NormalizeTextureKey(tex.name);
-                    if (!KikiTextures.ContainsKey(key))
+                    if (!textures.ContainsKey(key))
                     {
-                        KikiTextures[key] = tex;
+                        textures[key] = tex;
                     }
                 }
             }
-            Debug.Log("[NeonRunnerBuilder] Kiki textures: " + string.Join(", ", KikiTextures.Keys));
+            Debug.Log("[NeonRunnerBuilder] " + id + " textures: " + string.Join(", ", textures.Keys));
+        }
+
+        /// <summary>Imports the pack's previews/&lt;id&gt;.concept.png as a UI Sprite portrait (max 512px).</summary>
+        private static Sprite ConfigurePortraitSprite(string portraitPath)
+        {
+            if (!File.Exists(portraitPath))
+            {
+                Debug.LogWarning("[NeonRunnerBuilder] Portrait not found: " + portraitPath);
+                return null;
+            }
+            AssetDatabase.ImportAsset(portraitPath, ImportAssetOptions.ForceUpdate);
+            TextureImporter importer = AssetImporter.GetAtPath(portraitPath) as TextureImporter;
+            if (importer != null)
+            {
+                importer.textureType = TextureImporterType.Sprite;
+                importer.spriteImportMode = SpriteImportMode.Single;
+                importer.spritePixelsPerUnit = 100f;
+                importer.mipmapEnabled = false;
+                importer.alphaIsTransparency = true;
+                importer.wrapMode = TextureWrapMode.Clamp;
+                importer.filterMode = FilterMode.Bilinear;
+                importer.maxTextureSize = 512;
+                importer.textureCompression = TextureImporterCompression.Compressed;
+                importer.SaveAndReimport();
+            }
+            return AssetDatabase.LoadAssetAtPath<Sprite>(portraitPath);
         }
 
         private static void ConfigureKikiImporter(string path, bool animationOnly, bool loop)
@@ -555,11 +621,17 @@ namespace NeonRunner.Editor
             return best;
         }
 
-        private static Material ConvertKikiMaterial(Material source)
+        private static Material ConvertCharacterMaterial(string characterId, Material source)
         {
             if (source == null)
             {
                 return null;
+            }
+
+            Dictionary<string, Texture2D> textures;
+            if (!CharacterTextures.TryGetValue(characterId, out textures) || textures == null)
+            {
+                textures = new Dictionary<string, Texture2D>();
             }
 
             Texture texture = null;
@@ -575,13 +647,13 @@ namespace NeonRunner.Editor
             {
                 string key = NormalizeTextureKey(source.name);
                 Texture2D found;
-                if (KikiTextures.TryGetValue(key, out found))
+                if (textures.TryGetValue(key, out found))
                 {
                     texture = found;
                 }
                 else
                 {
-                    foreach (KeyValuePair<string, Texture2D> pair in KikiTextures)
+                    foreach (KeyValuePair<string, Texture2D> pair in textures)
                     {
                         if (pair.Key.Contains(key) || key.Contains(pair.Key))
                         {
@@ -598,7 +670,9 @@ namespace NeonRunner.Editor
             }
 
             string safeName = string.IsNullOrEmpty(source.name) ? "part" : source.name.Replace(" ", "_").Replace("(", "").Replace(")", "");
-            string path = MaterialsFolder + "/Kiki_" + safeName + ".mat";
+            string characterMatFolder = MaterialsFolder + "/Characters";
+            EnsureFolder(characterMatFolder);
+            string path = characterMatFolder + "/" + characterId + "_" + safeName + ".mat";
             Shader shader = Shader.Find("Universal Render Pipeline/Lit");
             Material material = AssetDatabase.LoadAssetAtPath<Material>(path);
             if (material == null)
@@ -617,7 +691,7 @@ namespace NeonRunner.Editor
             // Double-sided: the free pack's FBX export has some parts with inverted winding, which back-face culling hides.
             material.SetFloat("_Cull", 0f);
             EditorUtility.SetDirty(material);
-            Debug.Log("[NeonRunnerBuilder] Kiki material " + safeName + " texture=" + (texture != null ? texture.name : "null"));
+            Debug.Log("[NeonRunnerBuilder] " + characterId + " material " + safeName + " texture=" + (texture != null ? texture.name : "null"));
             return material;
         }
 
@@ -845,7 +919,7 @@ namespace NeonRunner.Editor
 
         // ------------------------------------------------------------------ scene
 
-        private static SceneRefs BuildScene(KikiAssets kiki)
+        private static SceneRefs BuildScene(KikiAssets[] characters)
         {
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
@@ -901,6 +975,7 @@ namespace NeonRunner.Editor
             PastelArt.SaveSprite(PastelArt.CreateHelpIllustration2(), TexturesFolder + "/Help2.png", Vector4.zero);
             PastelArt.SaveSprite(PastelArt.CreateHelpIllustration3(), TexturesFolder + "/Help3.png", Vector4.zero);
             PastelArt.SaveSprite(PastelArt.CreateHelpIllustration4(), TexturesFolder + "/Help4.png", Vector4.zero);
+            PastelArt.SaveSprite(PastelArt.CreateCharacterPanelBackground(), TexturesFolder + "/CharacterPanelBg.png", Vector4.zero);
 
             Material matSky = CreateUnlit("SkyGradient", Color.white, skyTex);
             Material matMoon = CreateUnlit("Moon", new Color32(255, 247, 214, 255));
@@ -1134,60 +1209,90 @@ namespace NeonRunner.Editor
             UniversalAdditionalCameraData camData = cameraGo.AddComponent<UniversalAdditionalCameraData>();
             camData.renderPostProcessing = false;
 
-            // ---- player (Kiki)
+            // ---- player (v1.1.3: all 10 Plumberry characters under KikiPivot; Kiki active by default)
             GameObject playerGo = new GameObject("Player");
             playerGo.transform.position = Vector3.zero;
 
             Transform pivot = new GameObject("KikiPivot").transform;
             pivot.SetParent(playerGo.transform, false);
 
+            int characterCount = CharacterCatalog.Count;
+            GameObject[] characterModels = new GameObject[characterCount];
+            Animator[] characterAnimators = new Animator[characterCount];
             Animator animator = null;
             Transform kikiRoot = pivot;
-            if (kiki.prefab != null)
+            for (int ci = 0; ci < characterCount; ci++)
             {
-                GameObject kikiModel = (GameObject)PrefabUtility.InstantiatePrefab(kiki.prefab, pivot);
-                kikiModel.name = "KikiModel";
-                kikiModel.transform.localPosition = Vector3.zero;
-                // The pack's model already faces +Z (front +Z): the title/game-over front camera at +Z sees her face,
-                // and the chase camera behind (-Z) sees her back with the mint backpack. Keep the imported upright rotation.
-                Quaternion importedRotation = kikiModel.transform.localRotation;
-                kikiModel.transform.localRotation = importedRotation;
-                kikiModel.transform.localScale = Vector3.one;
-
-                // Fit to target height and sit feet on the road.
-                // NOTE: the FBX's root node carries the pack's cm/100 scale, which we overwrite here, so the
-                // imported prefab can be millimetres tall (~0.005 m). Never clamp the measured height upward.
-                Bounds bounds = CalculateBounds(kikiModel);
-                Debug.Log("[NeonRunnerBuilder] Kiki raw bounds=" + bounds.size.ToString("F4") + " center=" + bounds.center.ToString("F3"));
-                float scale = KikiTargetHeight / Mathf.Max(0.00001f, bounds.size.y);
-                if (float.IsNaN(scale) || float.IsInfinity(scale) || scale <= 0f || scale > 100000f)
+                KikiAssets ch = (characters != null && ci < characters.Length) ? characters[ci] : null;
+                string chId = CharacterCatalog.All[ci].id;
+                string chFolder = CharacterCatalog.FolderOf(chId);
+                if (ch != null && ch.prefab != null)
                 {
-                    scale = 1f;
+                    GameObject model = (GameObject)PrefabUtility.InstantiatePrefab(ch.prefab, pivot);
+                    model.name = chFolder;
+                    model.transform.localPosition = Vector3.zero;
+                    // The pack's models already face +Z (front +Z): the title/game-over front camera at +Z sees the face,
+                    // and the chase camera behind (-Z) sees the back. Keep the imported upright rotation.
+                    model.transform.localScale = Vector3.one;
+
+                    // Fit to target height and sit feet on the road.
+                    // NOTE: the FBX's root node carries the pack's cm/100 scale, which we overwrite here, so the
+                    // imported prefab can be millimetres tall (~0.005 m). Never clamp the measured height upward.
+                    Bounds bounds = CalculateBounds(model);
+                    float scale = KikiTargetHeight / Mathf.Max(0.00001f, bounds.size.y);
+                    if (float.IsNaN(scale) || float.IsInfinity(scale) || scale <= 0f || scale > 100000f)
+                    {
+                        scale = 1f;
+                    }
+                    model.transform.localScale = Vector3.one * scale;
+                    bounds = CalculateBounds(model);
+                    model.transform.position += new Vector3(-bounds.center.x, -bounds.min.y, -bounds.center.z);
+
+                    EnsureCharacterMaterials(chId, model);
+                    if (ci == 0)
+                    {
+                        AttachBackpack(model);
+                    }
+
+                    Debug.Log("[NeonRunnerBuilder] Character " + chId + " fit: bounds=" + bounds.size.ToString("F2") + " scale=" + scale.ToString("F3")
+                        + " rootPos=" + model.transform.position.ToString("F2") + " renderers=" + model.GetComponentsInChildren<Renderer>(true).Length);
+
+                    Animator modelAnimator = model.GetComponent<Animator>();
+                    if (modelAnimator == null)
+                    {
+                        modelAnimator = model.AddComponent<Animator>();
+                    }
+                    modelAnimator.runtimeAnimatorController = ch.controller;
+                    modelAnimator.avatar = ch.avatar;
+                    modelAnimator.applyRootMotion = false;
+                    modelAnimator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                    characterModels[ci] = model;
+                    characterAnimators[ci] = modelAnimator;
+                    if (ci == 0)
+                    {
+                        animator = modelAnimator;
+                        kikiRoot = model.transform;
+                    }
                 }
-                kikiModel.transform.localScale = Vector3.one * scale;
-                bounds = CalculateBounds(kikiModel);
-                kikiModel.transform.position += new Vector3(-bounds.center.x, -bounds.min.y, -bounds.center.z);
-
-                EnsureKikiMaterials(kikiModel);
-                AttachBackpack(kikiModel);
-
-                Debug.Log("[NeonRunnerBuilder] Kiki fit: bounds=" + bounds.size.ToString("F2") + " scale=" + scale.ToString("F3")
-                    + " rootPos=" + kikiModel.transform.position.ToString("F2") + " renderers=" + kikiModel.GetComponentsInChildren<Renderer>(true).Length);
-
-                animator = kikiModel.GetComponent<Animator>();
-                if (animator == null)
+                else
                 {
-                    animator = kikiModel.AddComponent<Animator>();
+                    Debug.LogWarning("[NeonRunnerBuilder] Character " + chId + " model missing — using a procedural placeholder.");
+                    GameObject placeholder = BuildPlaceholderRabbit(pivot, chFolder);
+                    characterModels[ci] = placeholder;
+                    characterAnimators[ci] = null;
+                    if (ci == 0)
+                    {
+                        kikiRoot = placeholder.transform;
+                    }
                 }
-                animator.runtimeAnimatorController = kiki.controller;
-                animator.avatar = kiki.avatar;
-                animator.applyRootMotion = false;
-                animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
-                kikiRoot = kikiModel.transform;
             }
-            else
+            // Build default: only the first character (Kiki) is visible; PlayerController.ApplyCharacter swaps at runtime.
+            for (int ci = 0; ci < characterCount; ci++)
             {
-                BuildPlaceholderRabbit(pivot);
+                if (characterModels[ci] != null)
+                {
+                    characterModels[ci].SetActive(ci == 0);
+                }
             }
 
             // crash particles + coin sparkles + running dust puffs under Kiki's feet
@@ -1257,6 +1362,8 @@ namespace NeonRunner.Editor
             SetFloat(playerSo, "swipeThreshold", 0.075f);
             SetObject(playerSo, "visualPivot", pivot);
             SetObject(playerSo, "kikiAnimator", animator);
+            SetObjectArray(playerSo, "characterModels", characterModels);
+            SetObjectArray(playerSo, "characterAnimators", characterAnimators);
             SetFloat(playerSo, "tiltAngle", 18f);
             SetFloat(playerSo, "tiltSmooth", 12f);
             SetFloat(playerSo, "hopHeight", 0.055f);
@@ -1330,7 +1437,7 @@ namespace NeonRunner.Editor
             playerSfxSo.ApplyModifiedPropertiesWithoutUndo();
 
             GameManager gameManager = gameManagerGo.AddComponent<GameManager>();
-            UiRefs ui = BuildUi(gameManager);
+            UiRefs ui = BuildUi(gameManager, characters);
 
             // v1.1.2 #9: stage theme controller (every 10,000 points swaps sky/lights/tints + banner).
             GameObject themeGo = new GameObject("StageThemeController");
@@ -1418,9 +1525,9 @@ namespace NeonRunner.Editor
             refs.crashEffect = crashFx;
             refs.dustEffect = dustFx;
             refs.menu = ui.menu;
-            refs.idleClip = kiki.idleClip;
-            refs.runClip = kiki.runClip;
-            refs.painClip = kiki.painClip;
+            refs.idleClip = characters[0].idleClip;
+            refs.runClip = characters[0].runClip;
+            refs.painClip = characters[0].painClip;
             return refs;
         }
 
@@ -1753,9 +1860,9 @@ namespace NeonRunner.Editor
 
         // ------------------------------------------------------------------ Kiki materials & accessories
 
-        private static void EnsureKikiMaterials(GameObject kikiModel)
+        private static void EnsureCharacterMaterials(string characterId, GameObject model)
         {
-            Renderer[] renderers = kikiModel.GetComponentsInChildren<Renderer>(true);
+            Renderer[] renderers = model.GetComponentsInChildren<Renderer>(true);
             for (int r = 0; r < renderers.Length; r++)
             {
                 Material[] materials = renderers[r].sharedMaterials;
@@ -1763,7 +1870,7 @@ namespace NeonRunner.Editor
                 SkinnedMeshRenderer skinned = renderers[r] as SkinnedMeshRenderer;
                 int verts = meshFilter != null && meshFilter.sharedMesh != null ? meshFilter.sharedMesh.vertexCount
                     : (skinned != null && skinned.sharedMesh != null ? skinned.sharedMesh.vertexCount : -1);
-                Debug.Log("[NeonRunnerBuilder] Kiki renderer " + renderers[r].name + " type=" + renderers[r].GetType().Name
+                Debug.Log("[NeonRunnerBuilder] " + characterId + " renderer " + renderers[r].name + " type=" + renderers[r].GetType().Name
                     + " enabled=" + renderers[r].enabled + " bounds=" + renderers[r].bounds.size.ToString("F2")
                     + " localScale=" + renderers[r].transform.lossyScale.ToString("F2") + " verts=" + verts + " mats=" + materials.Length);
                 for (int m = 0; m < materials.Length; m++)
@@ -1772,7 +1879,7 @@ namespace NeonRunner.Editor
                     {
                         Debug.Log("[NeonRunnerBuilder]   mat " + materials[m].name + " shader=" + (materials[m].shader != null ? materials[m].shader.name : "null"));
                     }
-                    materials[m] = ConvertKikiMaterial(materials[m]);
+                    materials[m] = ConvertCharacterMaterial(characterId, materials[m]);
                 }
                 renderers[r].sharedMaterials = materials;
                 // Real-time shadows: Kiki casts a crisp shadow onto the pastel road (seq 618).
@@ -1831,11 +1938,11 @@ namespace NeonRunner.Editor
             AddBox(bow, "TailR", new Vector3(0.08f, -0.10f, 0f), new Vector3(0.055f, 0.17f, 0.025f), pink, false, new Vector3(0f, 0f, -20f));
         }
 
-        private static void BuildPlaceholderRabbit(Transform pivot)
+        private static GameObject BuildPlaceholderRabbit(Transform pivot, string rootName)
         {
             Material white = CreateLit("PlaceholderWhite", new Color32(255, 252, 248, 255));
             Material pink = CreateLit("PlaceholderPink", RibbonPink);
-            GameObject root = new GameObject("PlaceholderRabbit");
+            GameObject root = new GameObject(string.IsNullOrEmpty(rootName) ? "PlaceholderRabbit" : rootName + "_placeholder");
             root.transform.SetParent(pivot, false);
             AddSphere(root.transform, "Body", new Vector3(0f, 0.55f, 0f), new Vector3(0.75f, 0.95f, 0.65f), white, false);
             AddSphere(root.transform, "Head", new Vector3(0f, 1.25f, 0f), new Vector3(0.8f, 0.72f, 0.75f), white, false);
@@ -1843,6 +1950,7 @@ namespace NeonRunner.Editor
             AddSphere(root.transform, "EarR", new Vector3(0.22f, 1.85f, 0f), new Vector3(0.18f, 0.7f, 0.18f), white, false);
             AddSphere(root.transform, "Tail", new Vector3(0f, 0.5f, -0.35f), new Vector3(0.25f, 0.25f, 0.25f), white, false);
             AddSphere(root.transform, "Nose", new Vector3(0f, 1.22f, 0.38f), new Vector3(0.1f, 0.08f, 0.08f), pink, false);
+            return root;
         }
 
         // ------------------------------------------------------------------ particles
@@ -2100,7 +2208,7 @@ namespace NeonRunner.Editor
 
         // ------------------------------------------------------------------ UI
 
-        private static UiRefs BuildUi(GameManager gameManager)
+        private static UiRefs BuildUi(GameManager gameManager, KikiAssets[] characters)
         {
             UiRefs ui = new UiRefs();
             Font font = AssetDatabase.LoadAssetAtPath<Font>(FontsFolder + "/Jua-Regular.ttf");
@@ -2318,6 +2426,12 @@ namespace NeonRunner.Editor
             RectTransform readyHelpLabelRt = CreateUiRect("Label", readyHelpRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
             CreateText(readyHelpLabelRt, "? 도움말", font, 34, TextAnchor.MiddleCenter, pinkInk, true, false);
 
+            // v1.1.3: 캐릭터 button on the title (re-entry to the 10-character board, X closes)
+            RectTransform readyCharacterRt = CreateUiRect("ReadyCharacterButton", readyRt, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-22f, -414f), new Vector2(180f, 68f));
+            CreateFlatButton(readyCharacterRt, roundSprite, new Color32(255, 214, 89, 255), new UnityEngine.Events.UnityAction(menu.OnOpenCharacterSelect));
+            RectTransform readyCharacterLabelRt = CreateUiRect("Label", readyCharacterRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreateText(readyCharacterLabelRt, "캐릭터", font, 38, TextAnchor.MiddleCenter, darkInk, true, false);
+
             // ================================================================ PausePanel
             RectTransform pausePanelRt = CreateUiRect("PausePanel", safeRoot, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
             ui.pausePanel = pausePanelRt.gameObject;
@@ -2372,7 +2486,8 @@ namespace NeonRunner.Editor
             ui.finalBestText = CreateText(finalBestRt, "최고 0", font, 52, TextAnchor.MiddleCenter, darkInk, true, false);
 
             RectTransform registerRt = CreateUiRect("RegisterButton", overRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 300f), new Vector2(640f, 138f));
-            Button registerButton = CreateSpriteButton(registerRt, buttonSprite, true, new UnityEngine.Events.UnityAction(menu.OnSubmitScorePressed));
+            // v1.1.3 (#50095, #50164): goes to the score board first (nickname check → [등록] POSTs), never POSTs here.
+            Button registerButton = CreateSpriteButton(registerRt, buttonSprite, true, new UnityEngine.Events.UnityAction(menu.OnGoToSubmitScore));
             RectTransform registerLabelRt = CreateUiRect("Label", registerRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
             CreateText(registerLabelRt, "내 점수 등록", font, 72, TextAnchor.MiddleCenter, white, true, true);
 
@@ -2460,6 +2575,12 @@ namespace NeonRunner.Editor
             RectTransform nickHintRt = CreateUiRect("NicknameHint", settingsCard, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(48f, -846f), new Vector2(844f, 42f));
             CreateText(nickHintRt, "비우면 서버가 랜덤 닉네임 생성 · 최대 16자", font, 32, TextAnchor.MiddleLeft, softInk, false, false);
 
+            // v1.1.3: 캐릭터 변경 button between the nickname hint (bottom 888) and the close button (top 988)
+            RectTransform settingsCharacterRt = CreateUiRect("SettingsCharacterButton", settingsCard, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -906f), new Vector2(844f, 76f));
+            CreateFlatButton(settingsCharacterRt, roundSprite, mintTint, new UnityEngine.Events.UnityAction(menu.OnOpenCharacterSelect));
+            RectTransform settingsCharacterLabelRt = CreateUiRect("SettingsCharacterLabel", settingsCharacterRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreateText(settingsCharacterLabelRt, "캐릭터 변경 · 지금: 키키", font, 40, TextAnchor.MiddleCenter, new Color(0.05f, 0.40f, 0.33f, 1f), true, false);
+
             RectTransform sCloseBigRt = CreateUiRect("SettingsCloseBigButton", settingsCard, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 44f), new Vector2(760f, 148f));
             CreateSpriteButton(sCloseBigRt, buttonSprite, true, new UnityEngine.Events.UnityAction(menu.OnCloseSettings));
             RectTransform sCloseBigLabelRt = CreateUiRect("Label", sCloseBigRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
@@ -2505,8 +2626,12 @@ namespace NeonRunner.Editor
             CreatePodiumEntry(podiumRt, 2, -330f, -62f, 122f, -190f, 44f, -234f, 44f, 150f, silverColor, "2ND", 52, circleSprite, roundSprite, font, darkInk, pinkInk);
             CreatePodiumEntry(podiumRt, 3, 330f, -62f, 122f, -190f, 44f, -234f, 44f, 118f, bronzeColor, "3RD", 48, circleSprite, roundSprite, font, darkInk, pinkInk);
 
-            // Scrollable TOP 20 list (rows 4..20)
-            RectTransform listViewportRt = CreateUiRect("BoardList", boardRt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -960f), new Vector2(1000f, 470f));
+            // Scrollable TOP 20 list (rows 4..20) — v1.1.3: stretches between the podium and the bottom group.
+            // Top -965 (podium ends 948 + 17 gap), bottom +434 (status text top 424 + 10 gap).
+            // Viewport height = SafeArea height - 1399 → 257px at 1656 (4 rows), 521px at 1920 (8 rows).
+            RectTransform listViewportRt = CreateUiRect("BoardList", boardRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 1f), new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            listViewportRt.offsetMin = new Vector2(-500f, 434f);
+            listViewportRt.offsetMax = new Vector2(500f, -965f);
             Image listBg = listViewportRt.gameObject.AddComponent<Image>();
             listBg.color = new Color(1f, 1f, 1f, 0.004f);
             listBg.raycastTarget = true;
@@ -2552,7 +2677,8 @@ namespace NeonRunner.Editor
             }
 
             // Pinned own row shown below TOP 20 when my rank is 21+ (same rank number as the header card)
-            RectTransform pinnedRt = CreateUiRect("BoardPinnedRow", boardRt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -1430f), new Vector2(984f, 56f));
+            // v1.1.3: bottom-anchored at 434..490 (the list bottom rises to 500 while it is visible).
+            RectTransform pinnedRt = CreateUiRect("BoardPinnedRow", boardRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 434f), new Vector2(984f, 56f));
             Image pinnedBg = pinnedRt.gameObject.AddComponent<Image>();
             pinnedBg.sprite = roundSprite;
             pinnedBg.type = Image.Type.Sliced;
@@ -2577,25 +2703,30 @@ namespace NeonRunner.Editor
             CreateText(pinnedScoreRt, "", font, 38, TextAnchor.MiddleRight, pinkInk, true, false);
             pinnedRt.gameObject.SetActive(false);
 
-            // Bottom: nickname + 랜덤 / 내 점수 등록 + 다시 달리기 / status
+            // Bottom: [다시 달리기] big button / status / hint / nickname + [등록] + 랜덤 (v1.1.3 score-submit flow)
             // v1.1.2 #5: everything lifted by 44px so the nickname input keeps breathing room above the bottom edge.
             RectTransform bHintRt = CreateUiRect("BoardHint", boardRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 194f), new Vector2(900f, 42f));
             CreateText(bHintRt, "비우면 서버가 랜덤 닉네임 생성 · 최대 16자", font, 30, TextAnchor.MiddleCenter, softInk, false, false);
             RectTransform bStatusRt = CreateUiRect("LeaderboardStatusText", boardRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 384f), new Vector2(1000f, 40f));
             CreateText(bStatusRt, "", font, 32, TextAnchor.MiddleCenter, new Color(0.72f, 0.25f, 0.45f, 1f), true, false);
-            RectTransform bSubmitRt = CreateUiRect("BoardSubmitButton", boardRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(-252f, 242f), new Vector2(500f, 116f));
-            CreateSpriteButton(bSubmitRt, buttonSprite, true, new UnityEngine.Events.UnityAction(menu.OnSubmitScorePressed));
-            RectTransform bSubmitLabelRt = CreateUiRect("Label", bSubmitRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
-            CreateText(bSubmitLabelRt, "내 점수 등록", font, 58, TextAnchor.MiddleCenter, white, true, true);
-            RectTransform bAgainRt = CreateUiRect("BoardAgainButton", boardRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(252f, 242f), new Vector2(500f, 116f));
+            // v1.1.3 (#50095, #50164): the single POST now comes from the [등록] button next to the nickname
+            // input; the big button in this row is 다시 달리기 only.
+            RectTransform bAgainRt = CreateUiRect("BoardAgainButton", boardRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 242f), new Vector2(640f, 116f));
             CreateSpriteButton(bAgainRt, buttonSprite, true, new UnityEngine.Events.UnityAction(menu.OnLeaderboardAgain));
             RectTransform bAgainLabelRt = CreateUiRect("Label", bAgainRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
             CreateText(bAgainLabelRt, "다시 달리기", font, 58, TextAnchor.MiddleCenter, white, true, true);
-            CreateInputField(boardRt, "BoardNicknameInput", new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(40f, 88f), new Vector2(580f, 88f), roundSprite, font, "닉네임 (비우면 랜덤)", new UnityEngine.Events.UnityAction<string>(menu.OnNicknameValueChanged));
-            RectTransform bRandomRt = CreateUiRect("BoardRandomButton", boardRt, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(636f, 88f), new Vector2(168f, 88f));
+            CreateInputField(boardRt, "BoardNicknameInput", new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(40f, 88f), new Vector2(480f, 88f), roundSprite, font, "닉네임 (비우면 랜덤)", new UnityEngine.Events.UnityAction<string>(menu.OnNicknameValueChanged));
+            RectTransform bSubmitRt = CreateUiRect("BoardSubmitButton", boardRt, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(532f, 88f), new Vector2(268f, 88f));
+            CreateSpriteButton(bSubmitRt, buttonSprite, true, new UnityEngine.Events.UnityAction(menu.OnSubmitScorePressed));
+            RectTransform bSubmitLabelRt = CreateUiRect("Label", bSubmitRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreateText(bSubmitLabelRt, "등록", font, 48, TextAnchor.MiddleCenter, white, true, true);
+            RectTransform bRandomRt = CreateUiRect("BoardRandomButton", boardRt, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(812f, 88f), new Vector2(228f, 88f));
             CreateFlatButton(bRandomRt, roundSprite, mintTint, new UnityEngine.Events.UnityAction(menu.OnRandomNickname));
             RectTransform bRandomLabelRt = CreateUiRect("Label", bRandomRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
             CreateText(bRandomLabelRt, "랜덤", font, 42, TextAnchor.MiddleCenter, new Color(0.05f, 0.40f, 0.33f, 1f), true, false);
+
+            // ================================================================ CharacterPanel (v1.1.3, 10 Plumberry characters)
+            BuildCharacterPanelUi(safeRoot, menu, font, characters);
 
             // ================================================================ HelpPanel (v1.1.2 #8, 4-card guide)
             RectTransform helpRt = CreateUiRect("HelpPanel", safeRoot, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
@@ -2712,6 +2843,270 @@ namespace NeonRunner.Editor
             boardRt.gameObject.SetActive(false);
             helpRt.gameObject.SetActive(false);
             return ui;
+        }
+
+        // ------------------------------------------------------------------ character select board (v1.1.3)
+
+        /// <summary>Top-left anchored rect whose position is given in the 1080x1920 reference coordinates
+        /// (absolute y from the top of the screen; the safe-top reference inset is 120px).</summary>
+        private static RectTransform CreateAbsRect(string name, Transform parent, float x, float absTop, float width, float height)
+        {
+            return CreateUiRect(name, parent, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(x, -(absTop - SafeTopRef)), new Vector2(width, height));
+        }
+
+        /// <summary>Rect centered on (cx, absCy) in the 1080x1920 reference coordinates.</summary>
+        private static RectTransform CreateAbsCenterRect(string name, Transform parent, float cx, float absCy, float width, float height)
+        {
+            return CreateUiRect(name, parent, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0.5f, 0.5f),
+                new Vector2(cx, -(absCy - SafeTopRef)), new Vector2(width, height));
+        }
+
+        /// <summary>
+        /// Builds the 10-character Plumberry board (confirmed mockup 01, v1.1.3). Added before HelpPanel so the
+        /// help guide still draws on top of it (first run: character select → help → title).
+        /// All coordinates are the 1080x1920 reference values of downloads/unity-game-test-v1.1.3-mockup.
+        /// </summary>
+        private static void BuildCharacterPanelUi(Transform safeRoot, MenuController menu, Font font, KikiAssets[] characters)
+        {
+            Sprite chCardSprite = AssetDatabase.LoadAssetAtPath<Sprite>(TexturesFolder + "/WhiteCard.png");
+            Sprite chRoundSprite = AssetDatabase.LoadAssetAtPath<Sprite>(TexturesFolder + "/WhiteRoundRect.png");
+            Sprite chButtonSprite = AssetDatabase.LoadAssetAtPath<Sprite>(TexturesFolder + "/ButtonGradient.png");
+            Sprite chRibbonSprite = AssetDatabase.LoadAssetAtPath<Sprite>(TexturesFolder + "/RibbonPill.png");
+            Sprite chPlaySprite = AssetDatabase.LoadAssetAtPath<Sprite>(TexturesFolder + "/PlayTriangle.png");
+            Sprite chCircleSprite = AssetDatabase.LoadAssetAtPath<Sprite>(TexturesFolder + "/CircleButton.png");
+            Sprite chSolidCircleSprite = AssetDatabase.LoadAssetAtPath<Sprite>(TexturesFolder + "/SolidCircle.png");
+            Sprite chPanelBg = AssetDatabase.LoadAssetAtPath<Sprite>(TexturesFolder + "/CharacterPanelBg.png");
+
+            Color chWhite = new Color(1f, 1f, 1f, 1f);
+            Color chDarkInk = new Color(0.36f, 0.25f, 0.33f, 1f);
+            Color chPinkInk = new Color(0.93f, 0.30f, 0.55f, 1f);
+            Color chSoftInk = new Color(0.52f, 0.44f, 0.50f, 1f);
+            Color chMintInk = new Color(0.05f, 0.40f, 0.33f, 1f);
+            Color chGold = new Color(1f, 0.84f, 0.35f, 1f);
+            Color chPinkRing = new Color(1f, 0.56f, 0.72f, 1f);
+            Color chMintPill = new Color32(221, 247, 238, 255);
+            Color chLightPink = new Color(1f, 0.87f, 0.93f, 1f);
+            Color chLinePink = new Color(0.93f, 0.62f, 0.74f, 0.45f);
+
+            Sprite[] chPortraits = new Sprite[CharacterCatalog.Count];
+            for (int pi = 0; pi < CharacterCatalog.Count; pi++)
+            {
+                chPortraits[pi] = (characters != null && pi < characters.Length && characters[pi] != null) ? characters[pi].portrait : null;
+            }
+            menu.characterPortraits = chPortraits;
+
+            RectTransform chPanelRt = CreateUiRect("CharacterPanel", safeRoot, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            Image chPanelBgImage = chPanelRt.gameObject.AddComponent<Image>();
+            chPanelBgImage.sprite = chPanelBg;
+            chPanelBgImage.type = Image.Type.Simple;
+            chPanelBgImage.color = chWhite;
+            chPanelBgImage.raycastTarget = true;
+
+            // ---- header
+            RectTransform chTitleRt = CreateAbsCenterRect("CharacterTitle", chPanelRt, 540f, 192f, 980f, 90f);
+            Text chTitle = CreateText(chTitleRt, "함께 달릴 친구 선택!", font, 68, TextAnchor.MiddleCenter, chPinkInk, true, false);
+            chTitle.horizontalOverflow = HorizontalWrapMode.Overflow;
+            Outline chTitleOutline = chTitleRt.gameObject.AddComponent<Outline>();
+            chTitleOutline.effectColor = new Color(1f, 1f, 1f, 0.95f);
+            chTitleOutline.effectDistance = new Vector2(3f, -3f);
+
+            RectTransform chSub1Rt = CreateAbsCenterRect("CharacterSub1", chPanelRt, 540f, 248f, 1020f, 30f);
+            CreateText(chSub1Rt, "처음 실행하면 이 화면이 먼저 떠요 · 10마리 중 한 마리를 골라 주세요", font, 19, TextAnchor.MiddleCenter, chSoftInk, false, false);
+            RectTransform chSub2Rt = CreateAbsCenterRect("CharacterSub2", chPanelRt, 540f, 274f, 1020f, 30f);
+            CreateText(chSub2Rt, "타이틀·설정의 '캐릭터' 버튼으로 언제든 다시 열 수 있어요 (다시 열면 오른쪽 X로 닫기)", font, 19, TextAnchor.MiddleCenter, chSoftInk, false, false);
+
+            CreateCloseButton(chPanelRt, "CharacterCloseButton", new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f),
+                new Vector2(-48f, -30f), new Vector2(70f, 70f), chCircleSprite, new UnityEngine.Events.UnityAction(menu.OnCloseCharacterSelect));
+
+            // ---- preview card
+            RectTransform chPreviewRt = CreateAbsRect("CharacterPreviewCard", chPanelRt, 42f, 294f, 996f, 432f);
+            CreatePanelImage(chPreviewRt, chCardSprite, new Color(1f, 1f, 1f, 0.97f), true);
+
+            RectTransform chPortraitFrameRt = CreateAbsRect("CharacterPortraitFrame", chPanelRt, 69f, 324f, 370f, 370f);
+            Image chPortraitGold = chPortraitFrameRt.gameObject.AddComponent<Image>();
+            chPortraitGold.sprite = chRoundSprite;
+            chPortraitGold.type = Image.Type.Sliced;
+            chPortraitGold.color = chGold;
+            chPortraitGold.raycastTarget = false;
+            RectTransform chPortraitPinkRt = CreateUiRect("PinkRing", chPortraitFrameRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            chPortraitPinkRt.offsetMin = new Vector2(4.5f, 4.5f);
+            chPortraitPinkRt.offsetMax = new Vector2(-4.5f, -4.5f);
+            Image chPortraitPink = chPortraitPinkRt.gameObject.AddComponent<Image>();
+            chPortraitPink.sprite = chRoundSprite;
+            chPortraitPink.type = Image.Type.Sliced;
+            chPortraitPink.color = chPinkRing;
+            chPortraitPink.raycastTarget = false;
+
+            RectTransform chPortraitMaskRt = CreateUiRect("CharacterPortrait", chPortraitFrameRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            chPortraitMaskRt.offsetMin = new Vector2(9f, 9f);
+            chPortraitMaskRt.offsetMax = new Vector2(-9f, -9f);
+            Image chPortraitMaskImg = chPortraitMaskRt.gameObject.AddComponent<Image>();
+            chPortraitMaskImg.sprite = chRoundSprite;
+            chPortraitMaskImg.type = Image.Type.Sliced;
+            chPortraitMaskImg.color = chWhite;
+            chPortraitMaskImg.raycastTarget = false;
+            Mask chPortraitMask = chPortraitMaskRt.gameObject.AddComponent<Mask>();
+            chPortraitMask.showMaskGraphic = true;
+            RectTransform chPortraitArtRt = CreateUiRect("CharacterPortraitArt", chPortraitMaskRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            Image chPortraitArt = chPortraitArtRt.gameObject.AddComponent<Image>();
+            chPortraitArt.sprite = chPortraits[0];
+            chPortraitArt.type = Image.Type.Simple;
+            chPortraitArt.color = chWhite;
+            chPortraitArt.raycastTarget = false;
+
+            RectTransform chDefaultBadgeRt = CreateAbsRect("CharacterDefaultBadge", chPanelRt, 96f, 351f, 93f, 39f);
+            CreatePanelImage(chDefaultBadgeRt, chRibbonSprite, chGold, true);
+            RectTransform chDefaultBadgeLabelRt = CreateUiRect("Label", chDefaultBadgeRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreateText(chDefaultBadgeLabelRt, "기본", font, 24, TextAnchor.MiddleCenter, chDarkInk, true, false);
+
+            RectTransform chNameRt = CreateUiRect("CharacterName", chPanelRt, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 0.5f),
+                new Vector2(471f, -(372f - SafeTopRef)), new Vector2(420f, 110f));
+            CreateText(chNameRt, "키키", font, 87, TextAnchor.MiddleLeft, chDarkInk, true, false);
+
+            RectTransform chSpeciesChipRt = CreateUiRect("CharacterSpeciesChip", chPanelRt, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 0.5f),
+                new Vector2(671f, -(372f - SafeTopRef)), new Vector2(140f, 45f));
+            CreatePanelImage(chSpeciesChipRt, chRoundSprite, chMintPill, true);
+            RectTransform chSpeciesRt = CreateUiRect("CharacterSpecies", chSpeciesChipRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreateText(chSpeciesRt, "토끼", font, 26, TextAnchor.MiddleCenter, chMintInk, true, false);
+
+            RectTransform chTaglineRt = CreateUiRect("CharacterTagline", chPanelRt, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 0.5f),
+                new Vector2(471f, -(462f - SafeTopRef)), new Vector2(540f, 48f));
+            CreateText(chTaglineRt, "용감하고 장난기 많은 토끼", font, 32, TextAnchor.MiddleLeft, chDarkInk, true, false);
+
+            RectTransform chFlavorRt = CreateUiRect("CharacterFlavor", chPanelRt, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 0.5f),
+                new Vector2(471f, -(501f - SafeTopRef)), new Vector2(540f, 40f));
+            CreateText(chFlavorRt, "가방엔 당근 간식이 가득!", font, 24, TextAnchor.MiddleLeft, chSoftInk, false, false);
+
+            RectTransform chDividerRt = CreateAbsRect("CharacterDivider", chPanelRt, 471f, 534f, 520f, 2f);
+            CreateSolidImage(chDividerRt, chLinePink);
+
+            RectTransform chTipRt = CreateUiRect("CharacterTip", chPanelRt, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 0.5f),
+                new Vector2(471f, -(564f - SafeTopRef)), new Vector2(560f, 36f));
+            CreateText(chTipRt, "다른 친구를 누르면 여기에 크게 보여요", font, 20, TextAnchor.MiddleLeft, chSoftInk, false, false);
+
+            RectTransform chSelectedTagRt = CreateUiRect("CharacterSelectedTag", chPanelRt, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 0.5f),
+                new Vector2(471f, -(603f - SafeTopRef)), new Vector2(222f, 45f));
+            CreatePanelImage(chSelectedTagRt, chRoundSprite, chLightPink, true);
+            RectTransform chSelectedTagLabelRt = CreateUiRect("Label", chSelectedTagRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreateText(chSelectedTagLabelRt, "지금 선택한 친구", font, 22, TextAnchor.MiddleCenter, chPinkInk, true, false);
+
+            // ---- grid header
+            RectTransform chGridLabelRt = CreateUiRect("CharacterGridLabel", chPanelRt, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 0.5f),
+                new Vector2(42f, -(762f - SafeTopRef)), new Vector2(400f, 40f));
+            CreateText(chGridLabelRt, "친구 10마리", font, 30, TextAnchor.MiddleLeft, chDarkInk, true, false);
+            RectTransform chGridHintRt = CreateUiRect("CharacterGridHint", chPanelRt, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 0.5f),
+                new Vector2(-42f, -(762f - SafeTopRef)), new Vector2(400f, 40f));
+            CreateText(chGridHintRt, "탭해서 선택", font, 26, TextAnchor.MiddleRight, chPinkInk, true, false);
+
+            // ---- 2 x 5 tiles
+            const float tileSize = 189f;
+            const float tileGap = 15.75f;
+            const float tileX0 = 36f;
+            const float tileRow0 = 786f;
+            const float tileRowStep = 258f;
+            for (int i = 0; i < CharacterCatalog.Count; i++)
+            {
+                CharacterCatalog.Entry chEntry = CharacterCatalog.All[i];
+                int col = i % 5;
+                int row = i / 5;
+                float tx = tileX0 + col * (tileSize + tileGap);
+                float ty = tileRow0 + row * tileRowStep;
+
+                // Selection ring behind the tile: gold +7.5px, pink inner 3.75px
+                RectTransform chRingRt = CreateAbsRect("CharacterTileRing" + i, chPanelRt, tx - 7.5f, ty - 7.5f, tileSize + 15f, tileSize + 15f);
+                Image chRingGold = chRingRt.gameObject.AddComponent<Image>();
+                chRingGold.sprite = chRoundSprite;
+                chRingGold.type = Image.Type.Sliced;
+                chRingGold.color = chGold;
+                chRingGold.raycastTarget = false;
+                RectTransform chRingPinkRt = CreateUiRect("Pink", chRingRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+                chRingPinkRt.offsetMin = new Vector2(3.75f, 3.75f);
+                chRingPinkRt.offsetMax = new Vector2(-3.75f, -3.75f);
+                Image chRingPink = chRingPinkRt.gameObject.AddComponent<Image>();
+                chRingPink.sprite = chRoundSprite;
+                chRingPink.type = Image.Type.Sliced;
+                chRingPink.color = chPinkRing;
+                chRingPink.raycastTarget = false;
+                chRingRt.gameObject.SetActive(false);
+
+                // Tile button (portrait masked to the rounded tile)
+                RectTransform chTileRt = CreateAbsRect("CharacterTile" + i, chPanelRt, tx, ty, tileSize, tileSize);
+                Image chTileBase = chTileRt.gameObject.AddComponent<Image>();
+                chTileBase.sprite = chRoundSprite;
+                chTileBase.type = Image.Type.Sliced;
+                chTileBase.color = chWhite;
+                chTileBase.raycastTarget = true;
+                Mask chTileMask = chTileRt.gameObject.AddComponent<Mask>();
+                chTileMask.showMaskGraphic = true;
+                Button chTileButton = chTileRt.gameObject.AddComponent<Button>();
+                chTileButton.targetGraphic = chTileBase;
+                ConfigureButtonColors(chTileButton);
+                if (chPortraits[i] != null)
+                {
+                    RectTransform chTileArtRt = CreateUiRect("Art", chTileRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+                    Image chTileArt = chTileArtRt.gameObject.AddComponent<Image>();
+                    chTileArt.sprite = chPortraits[i];
+                    chTileArt.type = Image.Type.Simple;
+                    chTileArt.preserveAspect = false;
+                    chTileArt.color = chWhite;
+                    chTileArt.raycastTarget = false;
+                }
+                else
+                {
+                    // Fallback when the concept portrait is missing: tinted tile + the name label below.
+                    chTileBase.color = new Color(1f, 0.87f, 0.92f, 1f);
+                }
+
+                RectTransform chTileNameRt = CreateUiRect("CharacterTileName" + i, chPanelRt, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0.5f, 0.5f),
+                    new Vector2(tx + tileSize * 0.5f, -(ty + tileSize + 31.5f - SafeTopRef)), new Vector2(200f, 40f));
+                CreateText(chTileNameRt, chEntry.displayName, font, 28, TextAnchor.MiddleCenter, chDarkInk, true, false);
+
+                // Selected check badge at the tile's top-right corner
+                RectTransform chCheckRt = CreateAbsRect("CharacterTileCheck" + i, chPanelRt, tx + tileSize - 51f, ty + 19f, 42f, 42f);
+                Image chCheckBg = chCheckRt.gameObject.AddComponent<Image>();
+                chCheckBg.sprite = chSolidCircleSprite;
+                chCheckBg.preserveAspect = true;
+                chCheckBg.color = chPinkRing;
+                chCheckBg.raycastTarget = false;
+                RectTransform chCheckShortRt = CreateUiRect("CheckShort", chCheckRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-6f, -1f), new Vector2(14f, 5f));
+                chCheckShortRt.localRotation = Quaternion.Euler(0f, 0f, 45f);
+                CreateSolidImage(chCheckShortRt, chWhite);
+                RectTransform chCheckLongRt = CreateUiRect("CheckLong", chCheckRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(2f, 1f), new Vector2(22f, 5f));
+                chCheckLongRt.localRotation = Quaternion.Euler(0f, 0f, -45f);
+                CreateSolidImage(chCheckLongRt, chWhite);
+                chCheckRt.gameObject.SetActive(false);
+            }
+
+            // ---- tip pill / summary / start button / note
+            RectTransform chTipPillRt = CreateAbsCenterRect("CharacterTipPill", chPanelRt, 540f, 1354f, 620f, 52f);
+            CreatePanelImage(chTipPillRt, chRoundSprite, chMintPill, true);
+            RectTransform chTipPillLabelRt = CreateUiRect("Label", chTipPillRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreateText(chTipPillLabelRt, "마음에 드는 친구를 탭하면 위 카드에 크게 보여요", font, 24, TextAnchor.MiddleCenter, chMintInk, true, false);
+
+            RectTransform chSummaryRt = CreateAbsCenterRect("CharacterSummary", chPanelRt, 540f, 1443f, 1020f, 44f);
+            CreateText(chSummaryRt, "선택한 친구 · 키키 (토끼 · 기본)", font, 26, TextAnchor.MiddleCenter, chPinkInk, true, false);
+
+            RectTransform chStartRt = CreateAbsRect("CharacterStartButton", chPanelRt, 66f, 1503f, 948f, 168f);
+            CreateSpriteButton(chStartRt, chButtonSprite, true, new UnityEngine.Events.UnityAction(menu.OnCharacterStart));
+            RectTransform chStartLabelRt = CreateUiRect("Label", chStartRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), new Vector2(-24f, 4f), Vector2.zero);
+            Text chStartLabel = CreateText(chStartLabelRt, "이 친구로 시작하기", font, 63, TextAnchor.MiddleCenter, chWhite, true, true);
+            chStartLabel.horizontalOverflow = HorizontalWrapMode.Overflow;
+            Outline chStartOutline = chStartLabelRt.gameObject.AddComponent<Outline>();
+            chStartOutline.effectColor = new Color(0.88f, 0.45f, 0.62f, 0.9f);
+            chStartOutline.effectDistance = new Vector2(3f, -3f);
+            RectTransform chChevronRt = CreateUiRect("Chevron", chStartRt, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-80f, 0f), new Vector2(52f, 52f));
+            Image chChevron = chChevronRt.gameObject.AddComponent<Image>();
+            chChevron.sprite = chPlaySprite;
+            chChevron.preserveAspect = true;
+            chChevron.color = chWhite;
+            chChevron.raycastTarget = false;
+            chChevronRt.localRotation = Quaternion.Euler(0f, 0f, -90f);
+
+            RectTransform chNoteRt = CreateAbsCenterRect("CharacterNote", chPanelRt, 540f, 1710f, 1020f, 36f);
+            CreateText(chNoteRt, "처음 한 번 고르면 끝 · 언제든 타이틀의 '캐릭터' 버튼에서 바꿀 수 있어요", font, 20, TextAnchor.MiddleCenter, chSoftInk, false, false);
+
+            chPanelRt.gameObject.SetActive(false);
         }
 
         private const int ListRowCount = 17;
@@ -3050,6 +3445,35 @@ namespace NeonRunner.Editor
                 const int width = 1080;
                 const int height = 1920;
 
+                // v1.1.3: simulate a device with status bar (40dp = 120px) + 3-button nav (48dp = 144px) insets so
+                // every capture shows the real 1656px SafeArea instead of the editor's full-screen 1920px.
+                // Value comes from KIKI_CAPTURE_SAFEAREA env or the -kikiCaptureSafeArea command-line argument
+                // (game-ci forwards only its own env list, so build.yml passes it via customParameters).
+                string insetRaw = GetEnvOr("KIKI_CAPTURE_SAFEAREA", GetCommandLineArg("-kikiCaptureSafeArea"));
+                bool safeAreaOverridden = false;
+                if (!string.IsNullOrEmpty(insetRaw))
+                {
+                    string[] insetParts = insetRaw.Split(',');
+                    int topInset;
+                    int bottomInset;
+                    if (insetParts.Length == 2
+                        && int.TryParse(insetParts[0].Trim(), out topInset)
+                        && int.TryParse(insetParts[1].Trim(), out bottomInset)
+                        && topInset >= 0 && bottomInset >= 0 && topInset + bottomInset < height)
+                    {
+                        SafeAreaFitter.EditorScreenSizeOverride = new Vector2(width, height);
+                        SafeAreaFitter.EditorSafeAreaOverride = new Rect(0f, bottomInset, width, height - topInset - bottomInset);
+                        SafeAreaFitter.ApplyAll();
+                        safeAreaOverridden = true;
+                        Debug.Log("[NeonRunnerBuilder] Capture SafeArea override top=" + topInset + " bottom=" + bottomInset
+                            + " → SafeArea height " + (height - topInset - bottomInset));
+                    }
+                    else
+                    {
+                        Debug.LogWarning("[NeonRunnerBuilder] Ignoring invalid capture SafeArea inset '" + insetRaw + "' (expected \"top,bottom\" px).");
+                    }
+                }
+
                 Canvas canvas = refs.canvas;
                 canvas.renderMode = RenderMode.ScreenSpaceCamera;
                 canvas.worldCamera = refs.cam;
@@ -3151,6 +3575,24 @@ namespace NeonRunner.Editor
                 if (refs.menu != null)
                 {
                     refs.menu.EditorCaptureHideOverlays();
+                }
+
+                // 7) Character select board (v1.1.3): 10 Plumberry characters, Kiki selected.
+                if (refs.menu != null)
+                {
+                    refs.menu.EditorCaptureShowCharacter(0);
+                }
+                RenderToPng(refs.cam, rt, width, height, Path.Combine(dir, "07_character_select.png"));
+                if (refs.menu != null)
+                {
+                    refs.menu.EditorCaptureHideOverlays();
+                }
+
+                if (safeAreaOverridden)
+                {
+                    SafeAreaFitter.EditorSafeAreaOverride = null;
+                    SafeAreaFitter.EditorScreenSizeOverride = null;
+                    SafeAreaFitter.ApplyAll();
                 }
 
                 refs.cam.targetTexture = previousTarget;

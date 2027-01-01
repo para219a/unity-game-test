@@ -73,10 +73,11 @@ crashlytics-build.properties
 .DS_Store
 Thumbs.db
 
-# Kiki The Rabbit raw assets (fetched at build time; license forbids raw redistribution)
-/Assets/Models/Kiki/*.fbx
-/Assets/Models/Kiki/SOURCE.txt
-/Assets/Models/Kiki/kiki-the-rabbit*.meta
-/Assets/Models/Kiki/SOURCE.txt.meta
+# Plumberry Plains Vol. 2 raw assets (10 characters, fetched at build time; license forbids raw redistribution)
+/Assets/Models/Characters/**/*.fbx
+/Assets/Models/Characters/**/*.png
+/Assets/Models/Characters/**/*.meta
+!/Assets/Models/Characters/ATTRIBUTION.md.meta
+/Assets/Models/Characters/SOURCE.txt
 /.cache/
 /android/

@@ -22,8 +22,26 @@ public static class SettingsStore
     private const string KeyLastRank = "KIKI_LAST_RANK";
     private const string KeyLastScore = "KIKI_LAST_SCORE";
     private const string KeyHelpSeen = "KIKI_HELP_SEEN";
+    private const string KeyCharacter = "KIKI_CHARACTER"; // "" = not chosen yet (first run, v1.1.3)
 
     public const int NicknameMaxLength = 16;
+
+    /// <summary>True once the player picked one of the 10 Plumberry characters (v1.1.3).</summary>
+    public static bool HasChosenCharacter
+    {
+        get { return !string.IsNullOrEmpty(PlayerPrefs.GetString(KeyCharacter, "")); }
+    }
+
+    /// <summary>Chosen character id ("kiki" … "zinnia"); unknown/empty values normalize to "kiki".</summary>
+    public static string SelectedCharacter
+    {
+        get { return CharacterCatalog.Normalize(PlayerPrefs.GetString(KeyCharacter, "")); }
+        set
+        {
+            PlayerPrefs.SetString(KeyCharacter, CharacterCatalog.Normalize(value));
+            PlayerPrefs.Save();
+        }
+    }
 
     /// <summary>True once the first-run help card has been shown (v1.1.2 #8).</summary>
     public static bool HelpSeen

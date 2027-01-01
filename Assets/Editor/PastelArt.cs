@@ -462,7 +462,9 @@ namespace NeonRunner.Editor
                 for (int x = 0; x < size; x++)
                 {
                     float nx = (x - 63.5f) / 46f;
-                    float ny = (63.5f - y) / 44f;
+                    // v1.1.3: texture y grows upward (SetPixels32 row 0 = bottom), so the heart curve
+                    // (two lobes up, point down) needs ny = +1 at the top. (y - 63.5) puts the lobes on top.
+                    float ny = (y - 63.5f) / 44f;
                     float t = nx * nx + ny * ny - 1f;
                     float f = t * t * t - nx * nx * ny * ny * ny;
                     if (f <= 0f)
@@ -697,6 +699,28 @@ namespace NeonRunner.Editor
                 }
             }
             Texture2D texture = NewTexture(size, size, new Color32(0, 0, 0, 0));
+            Finish(texture, px);
+            return texture;
+        }
+
+        /// <summary>v1.1.3 character board backdrop: soft vertical pastel gradient, pink (255,242,249) top → sky (235,245,255) bottom.</summary>
+        public static Texture2D CreateCharacterPanelBackground()
+        {
+            const int w = 16;
+            const int h = 256;
+            Color32 top = new Color32(255, 242, 249, 255);
+            Color32 bottom = new Color32(235, 245, 255, 255);
+            Color32[] px = new Color32[w * h];
+            for (int y = 0; y < h; y++)
+            {
+                float t = y / (float)(h - 1); // y = 0 is the bottom row of the texture
+                Color32 c = Color32.Lerp(bottom, top, t);
+                for (int x = 0; x < w; x++)
+                {
+                    px[y * w + x] = c;
+                }
+            }
+            Texture2D texture = NewTexture(w, h, top);
             Finish(texture, px);
             return texture;
         }
@@ -966,18 +990,18 @@ namespace NeonRunner.Editor
             // Head
             DrawEllipse(px, w, h, 290f, 148f, 88f, 78f, outline, 1f);
             DrawEllipse(px, w, h, 290f, 148f, 82f, 72f, fur, 1f);
-            // Eyes
-            DrawEllipse(px, w, h, 258f, 154f, 9f, 12f, dark, 1f);
-            DrawEllipse(px, w, h, 322f, 154f, 9f, 12f, dark, 1f);
-            DrawEllipse(px, w, h, 255f, 158f, 3.4f, 4f, white, 0.95f);
-            DrawEllipse(px, w, h, 319f, 158f, 3.4f, 4f, white, 0.95f);
-            // Blush + nose + mouth
-            DrawEllipse(px, w, h, 234f, 180f, 15f, 9f, blush, 0.85f);
-            DrawEllipse(px, w, h, 346f, 180f, 15f, 9f, blush, 0.85f);
-            DrawEllipse(px, w, h, 290f, 172f, 7f, 5f, new Color32(255, 120, 160, 255), 1f);
-            DrawEllipse(px, w, h, 281f, 184f, 8f, 5f, dark, 0.75f);
-            DrawEllipse(px, w, h, 299f, 184f, 8f, 5f, dark, 0.75f);
-            DrawEllipse(px, w, h, 290f, 187f, 10f, 5f, fur, 1f);
+            // Eyes (v1.1.3: y-flipped — texture y grows upward, so the face elements sit BELOW the head center 148)
+            DrawEllipse(px, w, h, 258f, 142f, 9f, 12f, dark, 1f);
+            DrawEllipse(px, w, h, 322f, 142f, 9f, 12f, dark, 1f);
+            DrawEllipse(px, w, h, 255f, 146f, 3.4f, 4f, white, 0.95f);
+            DrawEllipse(px, w, h, 319f, 146f, 3.4f, 4f, white, 0.95f);
+            // Blush + nose + smiling ω mouth (dots 112, fur notch 109 below them → corners up)
+            DrawEllipse(px, w, h, 234f, 116f, 15f, 9f, blush, 0.85f);
+            DrawEllipse(px, w, h, 346f, 116f, 15f, 9f, blush, 0.85f);
+            DrawEllipse(px, w, h, 290f, 124f, 7f, 5f, new Color32(255, 120, 160, 255), 1f);
+            DrawEllipse(px, w, h, 281f, 112f, 8f, 5f, dark, 0.75f);
+            DrawEllipse(px, w, h, 299f, 112f, 8f, 5f, dark, 0.75f);
+            DrawEllipse(px, w, h, 290f, 109f, 10f, 5f, fur, 1f);
 
             Texture2D texture = NewTexture(w, h, new Color32(0, 0, 0, 0));
             Finish(texture, px);

@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
-"""Fetch Kiki The Rabbit (Plumberry Plains Vol. 2 free pack) into Assets/Models/Kiki/.
+"""Fetch the Plumberry Plains Vol. 2 characters (10 animals, free pack) into Assets/Models/Characters/.
+
+v1.1.3: extended from Kiki alone to all 10 playable characters (kiki-the-rabbit, bruno-the-bear,
+ernie-the-duck, freya-the-hamster, homer-the-wolf, ollie-the-songbird, orson-the-penguin,
+pip-the-bird, poppy-the-mouse, zinnia-the-fox). For every character the base FBX, the @run /
+@idle / @pain animation FBX files and the official concept portrait (previews/<id>.concept.png ->
+<target>/<id>/portrait.png) are extracted.
 
 Why this is a build-time script instead of committed files:
   The Plumberry Plains Vol. 2 license allows embedding the assets in compiled
   projects (APKs, games) and modifying them, but does NOT allow redistributing
-  the raw asset files. This repository is public, so the raw FBX files are not
+  the raw asset files. This repository is public, so the raw FBX/PNG files are not
   committed — they are downloaded from the official itch.io free download in
   CI (or locally by running this script) and only embedded in the built APK.
 
@@ -25,12 +31,32 @@ GAME_SLUG = "plumberry-plains-vol-2-even-more-free-animal-friends-for-your-villa
 GAME_PAGE = "https://chibipup.itch.io/" + GAME_SLUG
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 
-KIKI_FILES = [
-    "exports/kiki-the-rabbit/kiki-the-rabbit.fbx",
-    "exports/kiki-the-rabbit/kiki-the-rabbit@run.fbx",
-    "exports/kiki-the-rabbit/kiki-the-rabbit@idle.fbx",
-    "exports/kiki-the-rabbit/kiki-the-rabbit@pain.fbx",
+DEFAULT_TARGET = "Assets/Models/Characters"
+
+# The 10 playable characters (order must match Assets/Scripts/CharacterCatalog.cs).
+CHARACTERS = [
+    "kiki-the-rabbit",
+    "bruno-the-bear",
+    "ernie-the-duck",
+    "freya-the-hamster",
+    "homer-the-wolf",
+    "ollie-the-songbird",
+    "orson-the-penguin",
+    "pip-the-bird",
+    "poppy-the-mouse",
+    "zinnia-the-fox",
 ]
+
+
+def character_files(character_id):
+    """Pack-relative entries needed for one character (FBX + official concept portrait)."""
+    return [
+        "exports/%s/%s.fbx" % (character_id, character_id),
+        "exports/%s/%s@run.fbx" % (character_id, character_id),
+        "exports/%s/%s@idle.fbx" % (character_id, character_id),
+        "exports/%s/%s@pain.fbx" % (character_id, character_id),
+        "previews/%s.concept.png" % character_id,
+    ]
 
 
 def make_opener():
@@ -104,7 +130,7 @@ def download_pack(opener, dest):
 def main():
     args = sys.argv[1:]
     zip_path = None
-    target = "Assets/Models/Kiki"
+    target = DEFAULT_TARGET
     i = 0
     while i < len(args):
         if args[i] == "--zip":
@@ -124,23 +150,37 @@ def main():
             opener = make_opener()
             download_pack(opener, zip_path)
 
+    total_files = 0
     with zipfile.ZipFile(zip_path) as z:
         names = set(z.namelist())
-        missing = [n for n in KIKI_FILES if n not in names]
+        missing = []
+        for character_id in CHARACTERS:
+            for entry in character_files(character_id):
+                if entry not in names:
+                    missing.append(entry)
         if missing:
-            raise RuntimeError("Kiki files missing in pack: %s" % missing)
-        for src in KIKI_FILES:
-            dst = os.path.join(target, os.path.basename(src))
-            with z.open(src) as fsrc, open(dst, "wb") as fdst:
-                fdst.write(fsrc.read())
-            print("[fetch_kiki] extracted %s (%d bytes)" % (dst, os.path.getsize(dst)))
+            raise RuntimeError("Plumberry Plains Vol. 2 files missing in pack: %s" % missing)
+
+        for character_id in CHARACTERS:
+            char_dir = os.path.join(target, character_id)
+            os.makedirs(char_dir, exist_ok=True)
+            for src in character_files(character_id):
+                if src.startswith("previews/"):
+                    dst = os.path.join(char_dir, "portrait.png")
+                else:
+                    dst = os.path.join(char_dir, os.path.basename(src))
+                with z.open(src) as fsrc, open(dst, "wb") as fdst:
+                    fdst.write(fsrc.read())
+                total_files += 1
+            print("[fetch_kiki] extracted %s (%d files)" % (character_id, len(character_files(character_id))))
 
     with open(os.path.join(target, "SOURCE.txt"), "w", encoding="utf-8") as f:
-        f.write("Kiki The Rabbit — Plumberry Plains Vol. 2 by ChibiPup\n")
+        f.write("Plumberry Plains Vol. 2 — Even More Free Cute Animals (ChibiPup)\n")
         f.write(GAME_PAGE + "\n")
         f.write("License: https://chibipup.itch.io/plumberry-plains-vol-2-even-more-free-animal-friends-for-your-village\n")
+        f.write("Characters (%d): %s\n" % (len(CHARACTERS), ", ".join(CHARACTERS)))
         f.write("Downloaded at build time by Tools/fetch_kiki.py (raw assets are not committed to this public repo).\n")
-    print("[fetch_kiki] done")
+    print("[fetch_kiki] done: %d characters, %d files -> %s" % (len(CHARACTERS), total_files, target))
 
 
 if __name__ == "__main__":

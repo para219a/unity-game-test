@@ -39,15 +39,15 @@ jobs:
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             APP_VERSION="${GITHUB_REF_NAME#v}"
           else
-            APP_VERSION="1.1.2-dev.${GITHUB_RUN_NUMBER}"
+            APP_VERSION="1.1.3-dev.${GITHUB_RUN_NUMBER}"
           fi
           APP_VERSION_CODE="$(tr -d '[:space:]' < VERSION_CODE)"
           echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
           echo "app_version_code=${APP_VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "Building version ${APP_VERSION} (${APP_VERSION_CODE})"
 
-      - name: Fetch Kiki The Rabbit (Plumberry Plains Vol. 2 free pack)
-        run: python3 Tools/fetch_kiki.py Assets/Models/Kiki
+      - name: Fetch Plumberry Plains Vol. 2 characters (10)
+        run: python3 Tools/fetch_kiki.py Assets/Models/Characters
 
       - name: Cache Unity Library
         uses: actions/cache@v6
@@ -73,6 +73,11 @@ jobs:
           versioning: Custom
           version: ${{ steps.version.outputs.app_version }}
           androidVersionCode: ${{ steps.version.outputs.app_version_code }}
+          # v1.1.3: game-ci forwards only its own fixed env list to the Unity container, so the editor
+          # capture SafeArea inset (status 40dp=120px / nav 48dp=144px at 1080x1920) is passed as a Unity
+          # command-line argument. NeonRunnerBuilder.TryCaptureScreenshots reads -kikiCaptureSafeArea
+          # (or the KIKI_CAPTURE_SAFEAREA env var for local runs) and renders all 7 screenshots at 1656px.
+          customParameters: "-kikiCaptureSafeArea 120,144"
           androidKeystoreName: neonrunner-release.jks
           androidKeystoreBase64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           androidKeystorePass: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
