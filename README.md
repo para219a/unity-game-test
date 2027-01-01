@@ -1,10 +1,10 @@
-# unity-game-test — Kiki Rabbit Runner v1.1.1
+# unity-game-test — Kiki Rabbit Runner v1.1.2
 
 Unity 6 URP (6000.0.32f1) 세로형 파스텔 캐주얼 런게임입니다.
 하늘·무지개·구름·열기구·벚꽃 나무·풍차·분홍 지붕 성이 보이는 파스텔 분홍 도로 위에서
 **Plumberry Plains Vol. 2의 Kiki The Rabbit**(민트 가방 + 분홍 리본)가 달립니다.
 
-- 패키지: `com.jinisoft.neonrunner` · 제품명 `Kiki Runner` · 버전 **1.1.1 (versionCode 3)**
+- 패키지: `com.jinisoft.neonrunner` · 제품명 `Kiki Runner` · 버전 **1.1.2 (versionCode 4)**
 - 세로 고정(Portrait), 60fps 목표, `Screen.safeArea` 기반 컷아웃 안전 영역 UI
 - 씬·UI·머티리얼·텍스처·프리팹·Animator 컨트롤러는 전부 `Assets/Editor/NeonRunnerBuilder.cs`가 빌드 시 코드로 생성
 
@@ -17,6 +17,17 @@ Unity 6 URP (6000.0.32f1) 세로형 파스텔 캐주얼 런게임입니다.
 - 장애물 충돌: 하트 1개 소모, 진동 + 화면 흔들림 + 충돌음. 피버 중에는 무적(장애물 통과).
 - 하트 3개를 모두 잃으면 게임 오버 → **내 점수 등록**(실시간 순위) / 다시 시작 / 순위 보기
 - 상단 오른쪽 일시정지(Time.timeScale = 0), 일시정지·타이틀·게임오버에서 **설정**(BGM/SFX 분리, 점프 방식, 진동, 닉네임)과 **순위** 화면을 엽니다.
+
+## v1.1.2 변경 요약
+
+1. **HUD 정리 (#1·#6)** — 코인·하트·피버·점수 카드를 `HUDScores` 아래로 옮겨 `Playing`/`Paused`에서만 표시(타이틀의 `설정/순위` 붙음·게임오버 제목↔피버 `0%` 겹침 해소).
+2. **피버 오라 강화 (#2)** — 쿼드 2.6→3.6m, 링 inner 0.50→0.30, 게이지 알파 `Lerp(0.18,0.55)`·피버 시 `0.75`.
+3. **스와이프 안내 원 제거 (#3)** — 흰 셰브론 2겹 + 큰 글씨(`점프 / 위로 스와이프`·설정 연동).
+4. **순위표 (#4·#5)** — 진입 시 내 줄(4~20위) 자동 스크롤로 12위를 첫 화면에 노출, 하단 입력칸 여백 +44px.
+5. **점수 중복 등록 차단** — 한 판당 1회 등록 잠금(`submittedForRun`), 성공 시 두 등록 버튼 비활성 + `등록 완료`, 베스트 점수 폴백 재등록 시 `이미 등록된 최고 점수예요`, 새 판 시작/씬 재로드 시 해제.
+6. **도움말 `?` + 4장 카드 (#8)** — `SettingsStore.HelpSeen`(첫 실행 1회 자동), Ready/Settings/Pause의 `?` 버튼, `이전/다음/시작하기` 카드 4장(`1/4`~`4/4`, 진행 점, 설정 연동 팁).
+7. **10,000점마다 배경 테마 전환 (#9)** — `StageThemeController.cs`: 벚꽃 낮 → 황금 노을 → 파스텔 별밤(달·별) → 무지개 축제(무지개·색종이), 1.2s Lerp + 2.4s 진입 배너.
+8. **무음 해제·복귀 소리 버그 (#11)** — `SoundFx.EnsureBgmPlaying()/RefreshAudioNow()`, `OnApplicationPause/Focus` 복구, 일시정지 재개·BGM/SFX 토글 즉시 반영, 상태 변화 1줄 `[SoundFx]` 진단 로그.
 
 ## v1.1.1 변경 요약 (dev-main seq 640 · 645 · 841)
 

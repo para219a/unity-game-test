@@ -112,6 +112,9 @@ namespace NeonRunner.Editor
             public Button pauseButton;
             public Button resumeButton;
             public Button restartButton;
+            public CanvasGroup bannerGroup;
+            public Image bannerPill;
+            public Text bannerText;
         }
 
         // ------------------------------------------------------------------ entry point
@@ -240,13 +243,13 @@ namespace NeonRunner.Editor
             string version = GetEnvOr("APP_VERSION", GetCommandLineArg("-buildVersion"));
             if (string.IsNullOrEmpty(version))
             {
-                version = "1.1.1";
+                version = "1.1.2";
             }
             string codeArg = GetEnvOr("APP_VERSION_CODE", GetCommandLineArg("-androidVersionCode"));
             int versionCode;
             if (!int.TryParse(codeArg, out versionCode) || versionCode < 1)
             {
-                versionCode = 3;
+                versionCode = 4;
             }
             PlayerSettings.bundleVersion = version;
             PlayerSettings.Android.bundleVersionCode = versionCode;
@@ -894,8 +897,24 @@ namespace NeonRunner.Editor
             Sprite rainbowSprite = PastelArt.SaveSprite(PastelArt.CreateRainbowBar(), TexturesFolder + "/RainbowBar.png", Vector4.zero);
             Sprite solidCircleSprite = PastelArt.SaveSprite(PastelArt.CreateSolidCircle(), TexturesFolder + "/SolidCircle.png", Vector4.zero);
             Texture2D auraTex = PastelArt.SaveWorldTexture(PastelArt.CreateRainbowAura(), TexturesFolder + "/RainbowAura.png", false);
+            PastelArt.SaveSprite(PastelArt.CreateHelpIllustration1(), TexturesFolder + "/Help1.png", Vector4.zero);
+            PastelArt.SaveSprite(PastelArt.CreateHelpIllustration2(), TexturesFolder + "/Help2.png", Vector4.zero);
+            PastelArt.SaveSprite(PastelArt.CreateHelpIllustration3(), TexturesFolder + "/Help3.png", Vector4.zero);
+            PastelArt.SaveSprite(PastelArt.CreateHelpIllustration4(), TexturesFolder + "/Help4.png", Vector4.zero);
 
             Material matSky = CreateUnlit("SkyGradient", Color.white, skyTex);
+            Material matMoon = CreateUnlit("Moon", new Color32(255, 247, 214, 255));
+            Material matStar = CreateUnlit("Star", new Color32(255, 255, 255, 255));
+            Color32[] confettiColors = new Color32[]
+            {
+                new Color32(255, 117, 134, 255), new Color32(255, 172, 112, 255), new Color32(255, 226, 110, 255),
+                new Color32(152, 233, 162, 255), new Color32(126, 200, 255, 255), new Color32(196, 160, 255, 255)
+            };
+            Material[] matConfetti = new Material[confettiColors.Length];
+            for (int i = 0; i < confettiColors.Length; i++)
+            {
+                matConfetti[i] = CreateUnlit("Confetti" + i, confettiColors[i]);
+            }
             // UVs on the curved road/curb meshes already encode metres/tile, so tiling stays (1,1).
             Material matRoad = CreateLit("Road", Color.white, roadTex, Vector2.one, 0.15f, 0f, 0f);
             Material matCurb = CreateLit("Curb", Color.white, curbTex, Vector2.one, 0.15f, 0f, 0f);
@@ -944,11 +963,43 @@ namespace NeonRunner.Editor
             skyQuad.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
             skyQuad.GetComponent<Renderer>().receiveShadows = false;
 
-            AddSphere(null, "Sun", new Vector3(-50f, 54f, 188f), new Vector3(15f, 15f, 15f), matSun);
+            GameObject sunGo = AddSphere(null, "Sun", new Vector3(-50f, 54f, 188f), new Vector3(15f, 15f, 15f), matSun);
+            Renderer sunRenderer = sunGo.GetComponent<Renderer>();
+
+            // v1.1.2 #9: starry-night moon/stars and festival confetti (enabled by StageThemeController).
+            GameObject moonGo = AddSphere(null, "Moon", new Vector3(58f, 66f, 190f), new Vector3(11f, 11f, 11f), matMoon);
+            moonGo.GetComponent<Renderer>().sharedMaterial = matMoon;
+            moonGo.SetActive(false);
+            GameObject starsGo = new GameObject("StarField");
+            for (int i = 0; i < 26; i++)
+            {
+                float fx = ((i * 37) % 101) / 100f;
+                float fy = ((i * 53 + 17) % 89) / 100f;
+                float sx = -110f + fx * 220f;
+                float sy = 30f + fy * 85f;
+                float sz = 190f + (i % 5) * 2f;
+                float sSize = 0.8f + (i % 3) * 0.35f;
+                AddSphere(starsGo.transform, "Star" + i, new Vector3(sx, sy, sz), new Vector3(sSize, sSize, sSize), matStar);
+            }
+            starsGo.SetActive(false);
+            GameObject confettiGo = new GameObject("FestivalConfetti");
+            for (int i = 0; i < 30; i++)
+            {
+                float fx = ((i * 41 + 7) % 103) / 102f;
+                float fy = ((i * 29 + 11) % 97) / 96f;
+                float cx = -85f + fx * 170f;
+                float cy = 22f + fy * 92f;
+                float cz = 178f + (i % 6) * 3f;
+                float cSize = 1.1f + (i % 3) * 0.5f;
+                AddSphere(confettiGo.transform, "Confetti" + i, new Vector3(cx, cy, cz), new Vector3(cSize, cSize * 0.7f, cSize), matConfetti[i % matConfetti.Length]);
+            }
+            confettiGo.SetActive(false);
 
             // Front rainbow (visible while running) + a smaller back rainbow for the title front view.
-            CreateRainbow("RainbowFront", 192f, -12f, 47f, 1.35f);
-            CreateRainbow("RainbowBack", -96f, 0f, 27f, 1.0f);
+            GameObject rainbowRootGo = new GameObject("RainbowRoot");
+            Transform rainbowRoot = rainbowRootGo.transform;
+            CreateRainbow(rainbowRoot, "RainbowFront", 192f, -12f, 47f, 1.35f);
+            CreateRainbow(rainbowRoot, "RainbowBack", -96f, 0f, 27f, 1.0f);
 
             // Second sky backdrop behind Kiki (seen from the front title / game-over camera looking -Z).
             GameObject backSky = GameObject.CreatePrimitive(PrimitiveType.Quad);
@@ -1164,7 +1215,7 @@ namespace NeonRunner.Editor
             auraGo.transform.SetParent(playerGo.transform, false);
             auraGo.transform.localPosition = new Vector3(0f, 0.95f, 0.35f);
             auraGo.transform.localRotation = Quaternion.identity;
-            auraGo.transform.localScale = new Vector3(2.6f, 2.6f, 1f);
+            auraGo.transform.localScale = new Vector3(3.6f, 3.6f, 1f);
             MeshRenderer auraRenderer = auraGo.GetComponent<MeshRenderer>();
             auraRenderer.sharedMaterial = matAura;
             auraRenderer.shadowCastingMode = ShadowCastingMode.Off;
@@ -1281,11 +1332,35 @@ namespace NeonRunner.Editor
             GameManager gameManager = gameManagerGo.AddComponent<GameManager>();
             UiRefs ui = BuildUi(gameManager);
 
+            // v1.1.2 #9: stage theme controller (every 10,000 points swaps sky/lights/tints + banner).
+            GameObject themeGo = new GameObject("StageThemeController");
+            StageThemeController stageTheme = themeGo.AddComponent<StageThemeController>();
+            SerializedObject themeSo = new SerializedObject(stageTheme);
+            SetObject(themeSo, "targetCamera", cam);
+            SetObject(themeSo, "skySourceMaterial", matSky);
+            SetObjectArray(themeSo, "skyRenderers", new UnityEngine.Object[] { skyQuad.GetComponent<Renderer>(), backSky.GetComponent<Renderer>() });
+            SetObject(themeSo, "sunLight", directional);
+            SetObject(themeSo, "fillLight", fill);
+            SetObject(themeSo, "sunRenderer", sunRenderer);
+            SetObject(themeSo, "moonObject", moonGo);
+            SetObject(themeSo, "starsRoot", starsGo);
+            SetObject(themeSo, "confettiRoot", confettiGo);
+            SetObject(themeSo, "rainbowRoot", rainbowRoot);
+            SetObjectArray(themeSo, "roadMaterials", new UnityEngine.Object[] { matRoad, matCurb });
+            SetObjectArray(themeSo, "landMaterials", new UnityEngine.Object[] { matGrass, matHillA, matHillB });
+            SetObjectArray(themeSo, "treeMaterials", new UnityEngine.Object[] { matBlossomA, matBlossomB, matTrunk });
+            SetObjectArray(themeSo, "cloudMaterials", new UnityEngine.Object[] { matCloud });
+            SetObject(themeSo, "bannerGroup", ui.bannerGroup);
+            SetObject(themeSo, "bannerPill", ui.bannerPill);
+            SetObject(themeSo, "bannerText", ui.bannerText);
+            themeSo.ApplyModifiedPropertiesWithoutUndo();
+
             SerializedObject gmSo = new SerializedObject(gameManager);
             SetObject(gmSo, "cameraController", cameraController);
             SetObject(gmSo, "playerController", player);
             SetObject(gmSo, "obstacleSpawner", spawner);
             SetObject(gmSo, "soundFx", soundFx);
+            SetObject(gmSo, "stageTheme", stageTheme);
             SetObject(gmSo, "coinSparkleFx", coinSparkle);
             SetObject(gmSo, "feverAuraRenderer", auraRenderer);
             SetObject(gmSo, "feverFill", ui.feverFill);
@@ -1351,17 +1426,23 @@ namespace NeonRunner.Editor
 
         // ------------------------------------------------------------------ environment builders
 
-        private static void CreateRainbow(string namePrefix, float z, float centerX, float baseRadius, float thickness)
+        private static Transform CreateRainbow(Transform parent, string namePrefix, float z, float centerX, float baseRadius, float thickness)
         {
             Color32[] colors = new Color32[]
             {
                 new Color32(255, 117, 134, 255), new Color32(255, 172, 112, 255), new Color32(255, 226, 110, 255),
                 new Color32(152, 233, 162, 255), new Color32(126, 200, 255, 255), new Color32(196, 160, 255, 255)
             };
+            GameObject rootGo = new GameObject(namePrefix + "Root");
+            if (parent != null)
+            {
+                rootGo.transform.SetParent(parent, false);
+            }
             for (int i = 0; i < colors.Length; i++)
             {
                 float radius = baseRadius - i * 1.15f;
                 GameObject arcGo = new GameObject(namePrefix + "Arc" + i);
+                arcGo.transform.SetParent(rootGo.transform, false);
                 LineRenderer line = arcGo.AddComponent<LineRenderer>();
                 const int points = 41;
                 line.positionCount = points;
@@ -1378,11 +1459,12 @@ namespace NeonRunner.Editor
                 line.numCornerVertices = 4;
                 line.alignment = LineAlignment.View;
                 line.textureMode = LineTextureMode.Stretch;
-                line.useWorldSpace = true;
+                line.useWorldSpace = false;
                 line.shadowCastingMode = ShadowCastingMode.Off;
                 line.receiveShadows = false;
                 line.sharedMaterial = CreateUnlit(namePrefix + "_" + i, colors[i]);
             }
+            return rootGo.transform;
         }
 
         private static void CreateCloud(Vector3 position, float scale, Material material)
@@ -2038,6 +2120,10 @@ namespace NeonRunner.Editor
             Sprite roundSprite = AssetDatabase.LoadAssetAtPath<Sprite>(TexturesFolder + "/WhiteRoundRect.png");
             Sprite rainbowSprite = AssetDatabase.LoadAssetAtPath<Sprite>(TexturesFolder + "/RainbowBar.png");
             Sprite solidCircleSprite = AssetDatabase.LoadAssetAtPath<Sprite>(TexturesFolder + "/SolidCircle.png");
+            Sprite helpIllus1Sprite = AssetDatabase.LoadAssetAtPath<Sprite>(TexturesFolder + "/Help1.png");
+            Sprite helpIllus2Sprite = AssetDatabase.LoadAssetAtPath<Sprite>(TexturesFolder + "/Help2.png");
+            Sprite helpIllus3Sprite = AssetDatabase.LoadAssetAtPath<Sprite>(TexturesFolder + "/Help3.png");
+            Sprite helpIllus4Sprite = AssetDatabase.LoadAssetAtPath<Sprite>(TexturesFolder + "/Help4.png");
 
             GameObject canvasGo = new GameObject("Canvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
             Canvas canvas = canvasGo.GetComponent<Canvas>();
@@ -2073,19 +2159,22 @@ namespace NeonRunner.Editor
             // ================================================================ HUD
             RectTransform hud = CreateUiRect("HUD", safeRoot, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
 
+            // v1.1.2 #1/#6: score card + coin + hearts + fever all live under HUDScores, which GameManager
+            // shows only while Playing/Paused (Ready = clean title, GameOver = no fever % over the title).
+            RectTransform hudScores = CreateUiRect("HUDScores", hud, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            ui.hudScores = hudScores.gameObject;
+
             // Top-left: coin icon + count
-            RectTransform coinIconRt = CreateUiRect("CoinIcon", hud, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -22f), new Vector2(64f, 64f));
+            RectTransform coinIconRt = CreateUiRect("CoinIcon", hudScores, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -22f), new Vector2(64f, 64f));
             Image coinIcon = coinIconRt.gameObject.AddComponent<Image>();
             coinIcon.sprite = coinSprite;
             coinIcon.preserveAspect = true;
             coinIcon.raycastTarget = false;
 
-            RectTransform coinTextRt = CreateUiRect("CoinText", hud, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(96f, -26f), new Vector2(140f, 56f));
+            RectTransform coinTextRt = CreateUiRect("CoinText", hudScores, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(96f, -26f), new Vector2(140f, 56f));
             ui.coinText = CreateText(coinTextRt, "0", font, 52, TextAnchor.MiddleLeft, white, true, true);
 
             // Top-center: score card ("점수" + number in a white rounded card, clear of the hearts)
-            RectTransform hudScores = CreateUiRect("HUDScores", hud, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
-            ui.hudScores = hudScores.gameObject;
             RectTransform scoreCardRt = CreateUiRect("ScoreCard", hudScores, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -12f), new Vector2(330f, 146f));
             CreatePanelImage(scoreCardRt, cardSprite, new Color(1f, 1f, 1f, 0.94f), true);
             RectTransform scoreLabelRt = CreateUiRect("ScoreLabel", scoreCardRt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -8f), new Vector2(260f, 38f));
@@ -2115,7 +2204,7 @@ namespace NeonRunner.Editor
             ui.heartIcons = new Image[3];
             for (int i = 0; i < 3; i++)
             {
-                RectTransform heartRt = CreateUiRect("Heart" + i, hud, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f + i * 62f, -98f), new Vector2(56f, 56f));
+                RectTransform heartRt = CreateUiRect("Heart" + i, hudScores, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f + i * 62f, -98f), new Vector2(56f, 56f));
                 Image heart = heartRt.gameObject.AddComponent<Image>();
                 heart.sprite = heartSprite;
                 heart.preserveAspect = true;
@@ -2134,9 +2223,9 @@ namespace NeonRunner.Editor
             ui.bestScoreText = CreateText(bestTextRt, "최고 0", font, 34, TextAnchor.MiddleCenter, white, true, true);
 
             // Fever gauge row: label + rainbow fill bar + percentage
-            RectTransform feverLabelRt = CreateUiRect("FeverLabel", hud, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -174f), new Vector2(96f, 44f));
+            RectTransform feverLabelRt = CreateUiRect("FeverLabel", hudScores, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -174f), new Vector2(96f, 44f));
             CreateText(feverLabelRt, "피버", font, 38, TextAnchor.MiddleLeft, pinkInk, true, true);
-            RectTransform feverBarRt = CreateUiRect("FeverBar", hud, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(112f, -178f), new Vector2(636f, 34f));
+            RectTransform feverBarRt = CreateUiRect("FeverBar", hudScores, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(112f, -178f), new Vector2(636f, 34f));
             CreatePanelImage(feverBarRt, roundSprite, new Color(1f, 1f, 1f, 0.95f), true);
             RectTransform feverFillRt = CreateUiRect("FeverBarFill", feverBarRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
             feverFillRt.offsetMin = new Vector2(4f, 4f);
@@ -2149,29 +2238,48 @@ namespace NeonRunner.Editor
             feverFill.fillAmount = 0f;
             feverFill.raycastTarget = false;
             ui.feverFill = feverFill;
-            RectTransform feverTextRt = CreateUiRect("FeverText", hud, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(760f, -174f), new Vector2(130f, 44f));
+            RectTransform feverTextRt = CreateUiRect("FeverText", hudScores, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(760f, -174f), new Vector2(130f, 44f));
             ui.feverText = CreateText(feverTextRt, "0%", font, 38, TextAnchor.MiddleLeft, pinkInk, true, true);
 
             // Bottom jump hint (visual hint only — not a button; the label swaps with the jump setting)
             RectTransform hintRt = CreateUiRect("JumpHint", safeRoot, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 44f), new Vector2(460f, 250f));
             ui.jumpHint = hintRt.gameObject;
-            RectTransform hintCircleRt = CreateUiRect("HintCircle", hintRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 132f), new Vector2(104f, 104f));
-            Image hintCircle = hintCircleRt.gameObject.AddComponent<Image>();
-            hintCircle.sprite = solidCircleSprite;
-            hintCircle.color = new Color(1f, 1f, 1f, 0.22f);
-            hintCircle.raycastTarget = false;
-            RectTransform arrowStem = CreateUiRect("ArrowStem", hintCircleRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -8f), new Vector2(12f, 40f));
-            CreateSolidImage(arrowStem, new Color(1f, 1f, 1f, 0.85f));
-            RectTransform arrowLeft = CreateUiRect("ArrowHeadL", hintCircleRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-9f, 12f), new Vector2(12f, 28f));
-            arrowLeft.localRotation = Quaternion.Euler(0f, 0f, -45f);
-            CreateSolidImage(arrowLeft, new Color(1f, 1f, 1f, 0.85f));
-            RectTransform arrowRight = CreateUiRect("ArrowHeadR", hintCircleRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(9f, 12f), new Vector2(12f, 28f));
-            arrowRight.localRotation = Quaternion.Euler(0f, 0f, 45f);
-            CreateSolidImage(arrowRight, new Color(1f, 1f, 1f, 0.85f));
-            RectTransform jumpLabelRt = CreateUiRect("JumpTitle", hintRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 70f), new Vector2(300f, 54f));
-            CreateText(jumpLabelRt, "점프", font, 44, TextAnchor.MiddleCenter, new Color(1f, 1f, 1f, 0.95f), true, true);
-            RectTransform jumpSubRt = CreateUiRect("JumpHowTo", hintRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 22f), new Vector2(440f, 46f));
-            ui.jumpHintLabel = CreateText(jumpSubRt, "위로 스와이프", font, 36, TextAnchor.MiddleCenter, new Color(1f, 1f, 1f, 0.95f), true, true);
+            // v1.1.2 #3: no round background — two stacked white chevrons (V shapes) + bigger centered text.
+            Color chevronColor = new Color(1f, 1f, 1f, 0.95f);
+            for (int c = 0; c < 2; c++)
+            {
+                string chevName = c == 0 ? "ChevronTop" : "ChevronBottom";
+                float chevY = c == 0 ? 186f : 144f;
+                RectTransform chevRt = CreateUiRect(chevName, hintRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0.5f), new Vector2(0f, chevY), new Vector2(84f, 44f));
+                RectTransform chevL = CreateUiRect("StrokeL", chevRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-15f, 0f), new Vector2(15f, 48f));
+                chevL.localRotation = Quaternion.Euler(0f, 0f, -45f);
+                CreateSolidImage(chevL, chevronColor);
+                RectTransform chevR = CreateUiRect("StrokeR", chevRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(15f, 0f), new Vector2(15f, 48f));
+                chevR.localRotation = Quaternion.Euler(0f, 0f, 45f);
+                CreateSolidImage(chevR, chevronColor);
+            }
+            RectTransform jumpLabelRt = CreateUiRect("JumpTitle", hintRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 58f), new Vector2(320f, 60f));
+            CreateText(jumpLabelRt, "점프", font, 48, TextAnchor.MiddleCenter, new Color(1f, 1f, 1f, 0.97f), true, true);
+            RectTransform jumpSubRt = CreateUiRect("JumpHowTo", hintRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 8f), new Vector2(440f, 50f));
+            ui.jumpHintLabel = CreateText(jumpSubRt, "위로 스와이프", font, 40, TextAnchor.MiddleCenter, new Color(1f, 1f, 1f, 0.97f), true, true);
+
+            // v1.1.2 #9: stage-theme entry banner (fades in/out; never blocks touches).
+            RectTransform bannerRt = CreateUiRect("StageBanner", safeRoot, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -296f), new Vector2(560f, 88f));
+            CanvasGroup bannerGroup = bannerRt.gameObject.AddComponent<CanvasGroup>();
+            bannerGroup.alpha = 0f;
+            bannerGroup.blocksRaycasts = false;
+            bannerGroup.interactable = false;
+            RectTransform bannerPillRt = CreateUiRect("Pill", bannerRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            Image bannerPill = bannerPillRt.gameObject.AddComponent<Image>();
+            bannerPill.sprite = ribbonSprite;
+            bannerPill.type = Image.Type.Sliced;
+            bannerPill.color = new Color32(255, 143, 184, 255);
+            bannerPill.raycastTarget = false;
+            RectTransform bannerTextRt = CreateUiRect("Text", bannerRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            Text bannerText = CreateText(bannerTextRt, "벚꽃 스테이지 시작!", font, 44, TextAnchor.MiddleCenter, white, true, false);
+            ui.bannerGroup = bannerGroup;
+            ui.bannerPill = bannerPill;
+            ui.bannerText = bannerText;
 
             // ================================================================ ReadyPanel
             RectTransform readyRt = CreateUiRect("ReadyPanel", safeRoot, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
@@ -2204,6 +2312,12 @@ namespace NeonRunner.Editor
             RectTransform readyBoardLabelRt = CreateUiRect("Label", readyBoardRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
             CreateText(readyBoardLabelRt, "순위", font, 38, TextAnchor.MiddleCenter, new Color(0.05f, 0.40f, 0.33f, 1f), true, false);
 
+            // v1.1.2 #8: ? help button on the title (사용법 도움말)
+            RectTransform readyHelpRt = CreateUiRect("ReadyHelpButton", readyRt, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-22f, -338f), new Vector2(180f, 68f));
+            CreateFlatButton(readyHelpRt, roundSprite, new Color(1f, 1f, 1f, 0.94f), new UnityEngine.Events.UnityAction(menu.OnOpenHelp));
+            RectTransform readyHelpLabelRt = CreateUiRect("Label", readyHelpRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreateText(readyHelpLabelRt, "? 도움말", font, 34, TextAnchor.MiddleCenter, pinkInk, true, false);
+
             // ================================================================ PausePanel
             RectTransform pausePanelRt = CreateUiRect("PausePanel", safeRoot, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
             ui.pausePanel = pausePanelRt.gameObject;
@@ -2224,6 +2338,20 @@ namespace NeonRunner.Editor
             CreateFlatButton(pauseSettingsRt, roundSprite, new Color(1f, 1f, 1f, 0.95f), new UnityEngine.Events.UnityAction(menu.OnOpenSettings));
             RectTransform pauseSettingsLabelRt = CreateUiRect("Label", pauseSettingsRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
             CreateText(pauseSettingsLabelRt, "설정", font, 64, TextAnchor.MiddleCenter, darkInk, true, false);
+
+            // v1.1.2 #8: ? help button on the pause menu
+            RectTransform pauseHelpRt = CreateUiRect("PauseHelpButton", pausePanelRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -450f), new Vector2(130f, 130f));
+            Image pauseHelpImg = pauseHelpRt.gameObject.AddComponent<Image>();
+            pauseHelpImg.sprite = solidCircleSprite;
+            pauseHelpImg.preserveAspect = true;
+            pauseHelpImg.color = new Color32(255, 143, 184, 255);
+            pauseHelpImg.raycastTarget = true;
+            Button pauseHelpBtn = pauseHelpRt.gameObject.AddComponent<Button>();
+            pauseHelpBtn.targetGraphic = pauseHelpImg;
+            ConfigureButtonColors(pauseHelpBtn);
+            UnityEventTools.AddPersistentListener(pauseHelpBtn.onClick, new UnityEngine.Events.UnityAction(menu.OnOpenHelp));
+            RectTransform pauseHelpLabelRt = CreateUiRect("Label", pauseHelpRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreateText(pauseHelpLabelRt, "?", font, 80, TextAnchor.MiddleCenter, white, true, false);
 
             // ================================================================ GameOverPanel
             RectTransform overRt = CreateUiRect("GameOverPanel", safeRoot, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
@@ -2272,6 +2400,20 @@ namespace NeonRunner.Editor
 
             RectTransform sTitleRt = CreateUiRect("Title", settingsCard, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(48f, -34f), new Vector2(420f, 96f));
             CreateText(sTitleRt, "설정", font, 76, TextAnchor.MiddleLeft, pinkInk, true, false);
+
+            // v1.1.2 #8: ? help button on the settings card (left of the X close button)
+            RectTransform settingsHelpRt = CreateUiRect("SettingsHelpButton", settingsCard, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-130f, -30f), new Vector2(84f, 84f));
+            Image settingsHelpImg = settingsHelpRt.gameObject.AddComponent<Image>();
+            settingsHelpImg.sprite = solidCircleSprite;
+            settingsHelpImg.preserveAspect = true;
+            settingsHelpImg.color = new Color32(255, 143, 184, 255);
+            settingsHelpImg.raycastTarget = true;
+            Button settingsHelpBtn = settingsHelpRt.gameObject.AddComponent<Button>();
+            settingsHelpBtn.targetGraphic = settingsHelpImg;
+            ConfigureButtonColors(settingsHelpBtn);
+            UnityEventTools.AddPersistentListener(settingsHelpBtn.onClick, new UnityEngine.Events.UnityAction(menu.OnOpenHelp));
+            RectTransform settingsHelpLabelRt = CreateUiRect("Label", settingsHelpRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreateText(settingsHelpLabelRt, "?", font, 54, TextAnchor.MiddleCenter, white, true, false);
 
             CreateCloseButton(settingsCard, "SettingsCloseButton", new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-30f, -30f), new Vector2(84f, 84f), circleSprite, new UnityEngine.Events.UnityAction(menu.OnCloseSettings));
 
@@ -2410,7 +2552,7 @@ namespace NeonRunner.Editor
             }
 
             // Pinned own row shown below TOP 20 when my rank is 21+ (same rank number as the header card)
-            RectTransform pinnedRt = CreateUiRect("BoardPinnedRow", boardRt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -1442f), new Vector2(984f, 64f));
+            RectTransform pinnedRt = CreateUiRect("BoardPinnedRow", boardRt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -1430f), new Vector2(984f, 56f));
             Image pinnedBg = pinnedRt.gameObject.AddComponent<Image>();
             pinnedBg.sprite = roundSprite;
             pinnedBg.type = Image.Type.Sliced;
@@ -2436,23 +2578,130 @@ namespace NeonRunner.Editor
             pinnedRt.gameObject.SetActive(false);
 
             // Bottom: nickname + 랜덤 / 내 점수 등록 + 다시 달리기 / status
-            RectTransform bHintRt = CreateUiRect("BoardHint", boardRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 150f), new Vector2(900f, 42f));
+            // v1.1.2 #5: everything lifted by 44px so the nickname input keeps breathing room above the bottom edge.
+            RectTransform bHintRt = CreateUiRect("BoardHint", boardRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 194f), new Vector2(900f, 42f));
             CreateText(bHintRt, "비우면 서버가 랜덤 닉네임 생성 · 최대 16자", font, 30, TextAnchor.MiddleCenter, softInk, false, false);
-            RectTransform bStatusRt = CreateUiRect("LeaderboardStatusText", boardRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 336f), new Vector2(1000f, 48f));
+            RectTransform bStatusRt = CreateUiRect("LeaderboardStatusText", boardRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 384f), new Vector2(1000f, 40f));
             CreateText(bStatusRt, "", font, 32, TextAnchor.MiddleCenter, new Color(0.72f, 0.25f, 0.45f, 1f), true, false);
-            RectTransform bSubmitRt = CreateUiRect("BoardSubmitButton", boardRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(-252f, 198f), new Vector2(500f, 116f));
+            RectTransform bSubmitRt = CreateUiRect("BoardSubmitButton", boardRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(-252f, 242f), new Vector2(500f, 116f));
             CreateSpriteButton(bSubmitRt, buttonSprite, true, new UnityEngine.Events.UnityAction(menu.OnSubmitScorePressed));
             RectTransform bSubmitLabelRt = CreateUiRect("Label", bSubmitRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
             CreateText(bSubmitLabelRt, "내 점수 등록", font, 58, TextAnchor.MiddleCenter, white, true, true);
-            RectTransform bAgainRt = CreateUiRect("BoardAgainButton", boardRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(252f, 198f), new Vector2(500f, 116f));
+            RectTransform bAgainRt = CreateUiRect("BoardAgainButton", boardRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(252f, 242f), new Vector2(500f, 116f));
             CreateSpriteButton(bAgainRt, buttonSprite, true, new UnityEngine.Events.UnityAction(menu.OnLeaderboardAgain));
             RectTransform bAgainLabelRt = CreateUiRect("Label", bAgainRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
             CreateText(bAgainLabelRt, "다시 달리기", font, 58, TextAnchor.MiddleCenter, white, true, true);
-            CreateInputField(boardRt, "BoardNicknameInput", new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(40f, 44f), new Vector2(580f, 88f), roundSprite, font, "닉네임 (비우면 랜덤)", new UnityEngine.Events.UnityAction<string>(menu.OnNicknameValueChanged));
-            RectTransform bRandomRt = CreateUiRect("BoardRandomButton", boardRt, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(636f, 44f), new Vector2(168f, 88f));
+            CreateInputField(boardRt, "BoardNicknameInput", new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(40f, 88f), new Vector2(580f, 88f), roundSprite, font, "닉네임 (비우면 랜덤)", new UnityEngine.Events.UnityAction<string>(menu.OnNicknameValueChanged));
+            RectTransform bRandomRt = CreateUiRect("BoardRandomButton", boardRt, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(636f, 88f), new Vector2(168f, 88f));
             CreateFlatButton(bRandomRt, roundSprite, mintTint, new UnityEngine.Events.UnityAction(menu.OnRandomNickname));
             RectTransform bRandomLabelRt = CreateUiRect("Label", bRandomRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
             CreateText(bRandomLabelRt, "랜덤", font, 42, TextAnchor.MiddleCenter, new Color(0.05f, 0.40f, 0.33f, 1f), true, false);
+
+            // ================================================================ HelpPanel (v1.1.2 #8, 4-card guide)
+            RectTransform helpRt = CreateUiRect("HelpPanel", safeRoot, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            Image helpDim = helpRt.gameObject.AddComponent<Image>();
+            helpDim.color = new Color(0.20f, 0.13f, 0.28f, 0.55f);
+
+            RectTransform helpCardRt = CreateUiRect("HelpCard", helpRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 10f), new Vector2(940f, 1180f));
+            CreatePanelImage(helpCardRt, cardSprite, new Color(1f, 0.985f, 0.99f, 0.99f), true);
+
+            // Header: pink ? badge + 도움말 + counter pill (1 / 4)
+            RectTransform helpBadgeRt = CreateUiRect("HelpBadge", helpCardRt, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(48f, -36f), new Vector2(84f, 84f));
+            Image helpBadge = helpBadgeRt.gameObject.AddComponent<Image>();
+            helpBadge.sprite = solidCircleSprite;
+            helpBadge.preserveAspect = true;
+            helpBadge.color = new Color32(255, 143, 184, 255);
+            helpBadge.raycastTarget = false;
+            RectTransform helpBadgeLabelRt = CreateUiRect("Label", helpBadgeRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreateText(helpBadgeLabelRt, "?", font, 54, TextAnchor.MiddleCenter, white, true, false);
+            RectTransform hTitleRt = CreateUiRect("HelpTitle", helpCardRt, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(148f, -42f), new Vector2(320f, 84f));
+            CreateText(hTitleRt, "도움말", font, 68, TextAnchor.MiddleLeft, pinkInk, true, false);
+            RectTransform hCounterRt = CreateUiRect("HelpCounter", helpCardRt, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-40f, -44f), new Vector2(164f, 64f));
+            CreatePanelImage(hCounterRt, roundSprite, mintTint, true);
+            RectTransform hCounterTextRt = CreateUiRect("HelpCounterText", hCounterRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreateText(hCounterTextRt, "1 / 4", font, 40, TextAnchor.MiddleCenter, new Color(0.05f, 0.40f, 0.33f, 1f), true, false);
+
+            // Illustration area (4 card images; MenuController shows one at a time)
+            RectTransform illusAreaRt = CreateUiRect("HelpIllustration", helpCardRt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -138f), new Vector2(620f, 360f));
+            RectTransform hi1 = CreateUiRect("HelpIllus1", illusAreaRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreatePanelImage(hi1, helpIllus1Sprite, Color.white, false);
+            RectTransform hi2 = CreateUiRect("HelpIllus2", illusAreaRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreatePanelImage(hi2, helpIllus2Sprite, Color.white, false);
+            RectTransform hi3 = CreateUiRect("HelpIllus3", illusAreaRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreatePanelImage(hi3, helpIllus3Sprite, Color.white, false);
+            RectTransform hi3Badge1Rt = CreateUiRect("Badge100", hi3, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-170f, 108f), new Vector2(148f, 54f));
+            CreatePanelImage(hi3Badge1Rt, roundSprite, goldColor, true);
+            RectTransform hi3Badge1LabelRt = CreateUiRect("Label", hi3Badge1Rt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreateText(hi3Badge1LabelRt, "100%", font, 32, TextAnchor.MiddleCenter, darkInk, true, false);
+            RectTransform hi3Badge2Rt = CreateUiRect("BadgeX2", hi3, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(170f, 110f), new Vector2(104f, 54f));
+            CreatePanelImage(hi3Badge2Rt, roundSprite, new Color(1f, 0.45f, 0.68f, 1f), true);
+            RectTransform hi3Badge2LabelRt = CreateUiRect("Label", hi3Badge2Rt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreateText(hi3Badge2LabelRt, "×2", font, 32, TextAnchor.MiddleCenter, white, true, false);
+            RectTransform hi3InvincibleRt = CreateUiRect("Invincible", hi3, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -2f), new Vector2(140f, 50f));
+            CreateText(hi3InvincibleRt, "무적", font, 36, TextAnchor.MiddleCenter, new Color(0.86f, 0.24f, 0.48f, 1f), true, false);
+            RectTransform hi4 = CreateUiRect("HelpIllus4", illusAreaRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreatePanelImage(hi4, helpIllus4Sprite, Color.white, false);
+            RectTransform hi4ScoreRt = CreateUiRect("ScorePill", hi4, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-185f, 132f), new Vector2(220f, 56f));
+            CreatePanelImage(hi4ScoreRt, roundSprite, new Color(1f, 1f, 1f, 0.96f), true);
+            RectTransform hi4ScoreLabelRt = CreateUiRect("Label", hi4ScoreRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreateText(hi4ScoreLabelRt, "1,280점", font, 36, TextAnchor.MiddleCenter, pinkInk, true, false);
+            RectTransform hi4FirstRt = CreateUiRect("First", hi4, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-30f, -30f), new Vector2(110f, 46f));
+            CreateText(hi4FirstRt, "1ST", font, 40, TextAnchor.MiddleCenter, white, true, false);
+            RectTransform hi4SecondRt = CreateUiRect("Second", hi4, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-148f, -102f), new Vector2(100f, 40f));
+            CreateText(hi4SecondRt, "2ND", font, 28, TextAnchor.MiddleCenter, white, true, false);
+            RectTransform hi4ThirdRt = CreateUiRect("Third", hi4, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(88f, -112f), new Vector2(100f, 40f));
+            CreateText(hi4ThirdRt, "3RD", font, 28, TextAnchor.MiddleCenter, white, true, false);
+
+            // Headline + body + tip pill
+            RectTransform hHeadlineRt = CreateUiRect("HelpHeadline", helpCardRt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -524f), new Vector2(880f, 84f));
+            Text helpHeadlineText = CreateText(hHeadlineRt, "손가락으로 좌우로 밀어요", font, 60, TextAnchor.MiddleCenter, darkInk, true, false);
+            helpHeadlineText.horizontalOverflow = HorizontalWrapMode.Wrap;
+            helpHeadlineText.verticalOverflow = VerticalWrapMode.Overflow;
+            RectTransform hBodyRt = CreateUiRect("HelpBody", helpCardRt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -616f), new Vector2(880f, 200f));
+            Text helpBodyText = CreateText(hBodyRt, "손가락을 왼쪽·오른쪽으로 밀면 길이 바뀌어요.\n점프는 위로 스와이프! 설정에서 '톡 치기'로도\n바꿀 수 있어요.", font, 40, TextAnchor.UpperCenter, darkInk, true, false);
+            helpBodyText.horizontalOverflow = HorizontalWrapMode.Wrap;
+            helpBodyText.verticalOverflow = VerticalWrapMode.Overflow;
+            helpBodyText.lineSpacing = 1.15f;
+            RectTransform hTipRt = CreateUiRect("HelpTip", helpCardRt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -838f), new Vector2(680f, 66f));
+            CreatePanelImage(hTipRt, roundSprite, new Color(0.84f, 0.96f, 0.92f, 1f), true);
+            RectTransform hTipTextRt = CreateUiRect("HelpTipText", hTipRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            CreateText(hTipTextRt, "지금 설정: 위로 스와이프 점프", font, 36, TextAnchor.MiddleCenter, new Color(0.05f, 0.42f, 0.34f, 1f), true, false);
+
+            // Progress dots (active = pink pill, inactive = grey dot)
+            RectTransform helpDotsRt = CreateUiRect("HelpDots", helpCardRt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -918f), new Vector2(300f, 28f));
+            for (int i = 0; i < 4; i++)
+            {
+                RectTransform dotRt = CreateUiRect("HelpDot" + i, helpDotsRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2((i - 1.5f) * 52f, 0f), i == 0 ? new Vector2(52f, 18f) : new Vector2(18f, 18f));
+                Image dotImg = dotRt.gameObject.AddComponent<Image>();
+                dotImg.sprite = roundSprite;
+                dotImg.type = Image.Type.Sliced;
+                dotImg.color = i == 0 ? new Color(1f, 0.52f, 0.68f, 1f) : new Color(0.88f, 0.80f, 0.85f, 1f);
+                dotImg.raycastTarget = false;
+            }
+
+            // Prev / Next buttons (card 4 Next becomes 시작하기)
+            RectTransform helpPrevRt = CreateUiRect("HelpPrevButton", helpCardRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(-214f, 48f), new Vector2(420f, 116f));
+            CreateFlatButton(helpPrevRt, roundSprite, new Color(0.96f, 0.92f, 0.95f, 1f), new UnityEngine.Events.UnityAction(menu.OnHelpPrev));
+            RectTransform helpPrevIconRt = CreateUiRect("Icon", helpPrevRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-88f, 0f), new Vector2(38f, 38f));
+            Image helpPrevIcon = helpPrevIconRt.gameObject.AddComponent<Image>();
+            helpPrevIcon.sprite = playSprite;
+            helpPrevIcon.preserveAspect = true;
+            helpPrevIcon.color = darkInk;
+            helpPrevIcon.raycastTarget = false;
+            helpPrevIconRt.localRotation = Quaternion.Euler(0f, 0f, 180f);
+            RectTransform helpPrevLabelRt = CreateUiRect("Label", helpPrevRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), new Vector2(16f, 4f), Vector2.zero);
+            CreateText(helpPrevLabelRt, "이전", font, 58, TextAnchor.MiddleCenter, darkInk, true, false);
+
+            RectTransform helpNextRt = CreateUiRect("HelpNextButton", helpCardRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(214f, 48f), new Vector2(420f, 116f));
+            CreateSpriteButton(helpNextRt, buttonSprite, true, new UnityEngine.Events.UnityAction(menu.OnHelpNext));
+            RectTransform helpNextLabelRt = CreateUiRect("HelpNextLabel", helpNextRt, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), new Vector2(-14f, 4f), Vector2.zero);
+            CreateText(helpNextLabelRt, "다음", font, 58, TextAnchor.MiddleCenter, white, true, true);
+            RectTransform helpNextIconRt = CreateUiRect("Icon", helpNextRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(104f, 0f), new Vector2(36f, 36f));
+            Image helpNextIcon = helpNextIconRt.gameObject.AddComponent<Image>();
+            helpNextIcon.sprite = playSprite;
+            helpNextIcon.preserveAspect = true;
+            helpNextIcon.color = white;
+            helpNextIcon.raycastTarget = false;
 
             // Initial visibility: Ready
             ui.readyPanel.SetActive(true);
@@ -2461,6 +2710,7 @@ namespace NeonRunner.Editor
             ui.pauseButton.gameObject.SetActive(false);
             settingsRt.gameObject.SetActive(false);
             boardRt.gameObject.SetActive(false);
+            helpRt.gameObject.SetActive(false);
             return ui;
         }
 
@@ -2892,6 +3142,17 @@ namespace NeonRunner.Editor
                 SampleClip(refs, refs.painClip != null ? refs.painClip : refs.idleClip, 0.55f);
                 RenderToPng(refs.cam, rt, width, height, Path.Combine(dir, "05_gameover.png"));
 
+                // 6) Help guide card 1/4 (v1.1.2 #8) over the game-over scene.
+                if (refs.menu != null)
+                {
+                    refs.menu.EditorCaptureShowHelp(0);
+                }
+                RenderToPng(refs.cam, rt, width, height, Path.Combine(dir, "06_help.png"));
+                if (refs.menu != null)
+                {
+                    refs.menu.EditorCaptureHideOverlays();
+                }
+
                 refs.cam.targetTexture = previousTarget;
                 RenderTexture.active = previousActive;
                 rt.Release();
@@ -3016,6 +3277,21 @@ namespace NeonRunner.Editor
                 return;
             }
             prop.objectReferenceValue = value;
+        }
+
+        private static void SetObjectArray(SerializedObject so, string propertyName, UnityEngine.Object[] values)
+        {
+            SerializedProperty prop = so.FindProperty(propertyName);
+            if (prop == null)
+            {
+                Debug.LogWarning("[NeonRunnerBuilder] Serialized property not found: " + propertyName);
+                return;
+            }
+            prop.arraySize = values != null ? values.Length : 0;
+            for (int i = 0; i < prop.arraySize; i++)
+            {
+                prop.GetArrayElementAtIndex(i).objectReferenceValue = values[i];
+            }
         }
 
         private static void SetFloat(SerializedObject so, string propertyName, float value)

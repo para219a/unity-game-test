@@ -21,8 +21,16 @@ public static class SettingsStore
     private const string KeyEntryId = "KIKI_LAST_ENTRY_ID";
     private const string KeyLastRank = "KIKI_LAST_RANK";
     private const string KeyLastScore = "KIKI_LAST_SCORE";
+    private const string KeyHelpSeen = "KIKI_HELP_SEEN";
 
     public const int NicknameMaxLength = 16;
+
+    /// <summary>True once the first-run help card has been shown (v1.1.2 #8).</summary>
+    public static bool HelpSeen
+    {
+        get { return PlayerPrefs.GetInt(KeyHelpSeen, 0) != 0; }
+        set { PlayerPrefs.SetInt(KeyHelpSeen, value ? 1 : 0); PlayerPrefs.Save(); }
+    }
 
     public static bool BgmOn
     {

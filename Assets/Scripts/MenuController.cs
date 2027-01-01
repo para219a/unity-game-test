@@ -70,6 +70,50 @@ public class MenuController : MonoBehaviour
     private RabbitScoreList lastList;
     private string stickyStatus;
 
+    // v1.1.2: one-submission-per-run lock (#7)
+    private Button registerButton;
+    private Button boardSubmitButton;
+    private Text registerLabel;
+    private Text boardSubmitLabel;
+    private bool submittedForRun;
+    private int submittedScore;
+
+    // v1.1.2: leaderboard auto-scroll (#4)
+    private ScrollRect boardScroll;
+
+    // v1.1.2: help card (#8)
+    private const int HelpCardCount = 4;
+    private static readonly string[] HelpHeadlines = new string[]
+    {
+        "손가락으로 좌우로 밀어요",
+        "코인은 냠냠, 하트는 3개!",
+        "피버 100%면 무적!",
+        "최고 점수를 자랑해요!"
+    };
+    private static readonly string[] HelpBodies = new string[]
+    {
+        "손가락을 왼쪽·오른쪽으로 밀면 길이 바뀌어요.\n점프는 위로 스와이프! 설정에서 '톡 치기'로도\n바꿀 수 있어요.",
+        "코인을 먹으면 점수가 쑥쑥 올라요.\n나무상자·파란 콘·분홍 바리케이드를 피해요.\n부딪히면 하트가 하나씩 줄어요.",
+        "코인을 먹고 장애물을 피하면 피버가 차요.\n가득 채우면 8초 동안 무적! 점수도 2배예요.",
+        "'내 점수 등록'을 누르면 순위표에 올라가요.\n닉네임은 '랜덤'을 눌러 바꿀 수 있어요."
+    };
+    private static readonly string[] HelpTips = new string[]
+    {
+        "", "하트가 0개가 되면 게임 오버!", "무지개 오라가 빙글빙글 빛나요", "1등부터 20등까지 실시간 순위!"
+    };
+
+    private GameObject helpPanel;
+    private Text helpCounter;
+    private Text helpHeadline;
+    private Text helpBody;
+    private Text helpTip;
+    private Button helpPrevButton;
+    private Button helpNextButton;
+    private Text helpNextLabel;
+    private GameObject[] helpIllus;
+    private Image[] helpDots;
+    private int helpCard;
+
     // ------------------------------------------------------------------ setup
 
     private void Awake()
@@ -83,6 +127,21 @@ public class MenuController : MonoBehaviour
         if (leaderboardPanel != null)
         {
             leaderboardPanel.SetActive(false);
+        }
+        if (helpPanel != null)
+        {
+            helpPanel.SetActive(false);
+        }
+    }
+
+    private void Start()
+    {
+        EnsureRefs();
+        // v1.1.2 #8: show the 4-card help guide once on the very first launch.
+        if (!SettingsStore.HelpSeen)
+        {
+            SettingsStore.HelpSeen = true;
+            ShowHelp(0);
         }
     }
 
@@ -200,6 +259,40 @@ public class MenuController : MonoBehaviour
 
         leaderboardStatusText = FindComponent<Text>("LeaderboardStatusText");
         gameOverStatusText = FindComponent<Text>("GameOverStatusText");
+
+        boardScroll = FindComponent<ScrollRect>("BoardList");
+        registerButton = FindComponent<Button>("RegisterButton");
+        boardSubmitButton = FindComponent<Button>("BoardSubmitButton");
+        registerLabel = FindLabel(registerButton);
+        boardSubmitLabel = FindLabel(boardSubmitButton);
+
+        helpPanel = FindPanel("HelpPanel");
+        helpCounter = FindComponent<Text>("HelpCounterText");
+        helpHeadline = FindComponent<Text>("HelpHeadline");
+        helpBody = FindComponent<Text>("HelpBody");
+        helpTip = FindComponent<Text>("HelpTipText");
+        helpPrevButton = FindComponent<Button>("HelpPrevButton");
+        helpNextButton = FindComponent<Button>("HelpNextButton");
+        helpNextLabel = FindComponent<Text>("HelpNextLabel");
+        helpIllus = new GameObject[HelpCardCount];
+        helpDots = new Image[HelpCardCount];
+        for (int i = 0; i < HelpCardCount; i++)
+        {
+            Transform illus = FindDeep(transform, "HelpIllus" + (i + 1));
+            helpIllus[i] = illus != null ? illus.gameObject : null;
+            Transform dot = FindDeep(transform, "HelpDot" + i);
+            helpDots[i] = dot != null ? dot.GetComponent<Image>() : null;
+        }
+    }
+
+    private static Text FindLabel(Button button)
+    {
+        if (button == null)
+        {
+            return null;
+        }
+        Transform t = FindDeep(button.transform, "Label");
+        return t != null ? t.GetComponent<Text>() : null;
     }
 
     private static Text FindComponentIn(Transform parent, string name)
@@ -274,6 +367,10 @@ public class MenuController : MonoBehaviour
         {
             leaderboardPanel.SetActive(false);
         }
+        if (helpPanel != null)
+        {
+            helpPanel.SetActive(false);
+        }
         if (settingsPanel != null)
         {
             settingsPanel.SetActive(true);
@@ -297,6 +394,11 @@ public class MenuController : MonoBehaviour
         EnsureRefs();
         SettingsStore.BgmOn = !SettingsStore.BgmOn;
         ApplySettingsToUi();
+        // v1.1.2 #11: apply the new BGM switch immediately (and restart BGM if it had been stopped).
+        if (gameManager != null && gameManager.Sfx != null)
+        {
+            gameManager.Sfx.RefreshAudioNow();
+        }
         PlayUiSound();
     }
 
@@ -305,6 +407,10 @@ public class MenuController : MonoBehaviour
         EnsureRefs();
         SettingsStore.SfxOn = !SettingsStore.SfxOn;
         ApplySettingsToUi();
+        if (gameManager != null && gameManager.Sfx != null)
+        {
+            gameManager.Sfx.RefreshAudioNow();
+        }
         PlayUiSound();
     }
 
@@ -364,6 +470,10 @@ public class MenuController : MonoBehaviour
         {
             settingsPanel.SetActive(false);
         }
+        if (helpPanel != null)
+        {
+            helpPanel.SetActive(false);
+        }
         if (leaderboardPanel != null)
         {
             leaderboardPanel.SetActive(true);
@@ -401,17 +511,80 @@ public class MenuController : MonoBehaviour
     public void OnSubmitScorePressed()
     {
         EnsureRefs();
-        if (busy)
+        if (busy || submittedForRun)
         {
             return;
         }
         int score = 0;
+        int current = 0;
         if (gameManager != null)
         {
-            score = gameManager.CurrentScore > 0 ? gameManager.CurrentScore : gameManager.BestScore;
+            current = gameManager.CurrentScore;
+            score = current > 0 ? current : gameManager.BestScore;
         }
         PlayUiSound();
+        if (score <= 0)
+        {
+            SetStatus("등록할 점수가 없어요", true);
+            return;
+        }
+        // v1.1.2 #7: when falling back to BestScore (CurrentScore <= 0) and that best score was
+        // already registered (or is not better than it), never POST the same score again.
+        if (current <= 0 && SettingsStore.LastScore >= score)
+        {
+            submittedForRun = true;
+            submittedScore = SettingsStore.LastScore;
+            LockSubmittedButtons();
+            SetStatus("이미 등록된 최고 점수예요", true);
+            SetGameOverStatus("이미 등록된 최고 점수예요");
+            return;
+        }
         StartCoroutine(SubmitRoutine(score));
+    }
+
+    /// <summary>Disables both score-submit buttons and switches their labels to 등록 완료.</summary>
+    private void LockSubmittedButtons()
+    {
+        if (registerButton != null)
+        {
+            registerButton.interactable = false;
+        }
+        if (boardSubmitButton != null)
+        {
+            boardSubmitButton.interactable = false;
+        }
+        if (registerLabel != null)
+        {
+            registerLabel.text = "등록 완료";
+        }
+        if (boardSubmitLabel != null)
+        {
+            boardSubmitLabel.text = "등록 완료";
+        }
+    }
+
+    /// <summary>Clears the per-run submission lock when a new run starts (v1.1.2 #7).</summary>
+    public void ResetSubmitForNewRun()
+    {
+        submittedForRun = false;
+        submittedScore = 0;
+        EnsureRefs();
+        if (registerButton != null)
+        {
+            registerButton.interactable = true;
+        }
+        if (boardSubmitButton != null)
+        {
+            boardSubmitButton.interactable = true;
+        }
+        if (registerLabel != null)
+        {
+            registerLabel.text = "내 점수 등록";
+        }
+        if (boardSubmitLabel != null)
+        {
+            boardSubmitLabel.text = "내 점수 등록";
+        }
     }
 
     private IEnumerator SubmitRoutine(int score)
@@ -424,6 +597,9 @@ public class MenuController : MonoBehaviour
 
     private void OnSubmitSuccess(RabbitPostResult result)
     {
+        submittedForRun = true;
+        submittedScore = result.entry.score;
+        LockSubmittedButtons();
         SettingsStore.SaveLastEntry(result.entry.id, result.rank, result.entry.score);
         SettingsStore.Nickname = result.entry.nickname;
         SyncNicknameFieldsFromStore();
@@ -678,6 +854,142 @@ public class MenuController : MonoBehaviour
                 }
             }
         }
+
+        // v1.1.2 #4: auto-scroll so my highlighted row (rank 4..20) is visible on the first screen
+        // (rank 12 used to sit below the fold with rank 11 cut off).
+        if (boardScroll != null)
+        {
+            const float rowStep = 64f;
+            const float rowBlock = 56f;
+            const float viewportHeight = 470f;
+            float contentHeight = ListRowCount * rowStep;
+            float maxOffset = Mathf.Max(0f, contentHeight - viewportHeight);
+            float offset = 0f;
+            if (myListedRank >= ListFirstRank && myListedRank <= 20)
+            {
+                offset = Mathf.Clamp((myListedRank - ListFirstRank) * rowStep + rowBlock - viewportHeight + 10f, 0f, maxOffset);
+            }
+            boardScroll.verticalNormalizedPosition = maxOffset > 0f ? 1f - offset / maxOffset : 1f;
+        }
+    }
+
+    // ------------------------------------------------------------------ help guide (v1.1.2 #8)
+
+    public void OnOpenHelp()
+    {
+        EnsureRefs();
+        if (settingsPanel != null)
+        {
+            settingsPanel.SetActive(false);
+        }
+        if (leaderboardPanel != null)
+        {
+            leaderboardPanel.SetActive(false);
+        }
+        PlayUiSound();
+        ShowHelp(0);
+    }
+
+    public void OnCloseHelp()
+    {
+        EnsureRefs();
+        if (helpPanel != null)
+        {
+            helpPanel.SetActive(false);
+        }
+        PlayUiSound();
+    }
+
+    public void OnHelpPrev()
+    {
+        EnsureRefs();
+        if (helpCard > 0)
+        {
+            ShowHelp(helpCard - 1);
+            PlayUiSound();
+        }
+    }
+
+    public void OnHelpNext()
+    {
+        EnsureRefs();
+        if (helpCard < HelpCardCount - 1)
+        {
+            ShowHelp(helpCard + 1);
+            PlayUiSound();
+        }
+        else
+        {
+            OnCloseHelp();
+        }
+    }
+
+    private void ShowHelp(int index)
+    {
+        EnsureRefs();
+        helpCard = Mathf.Clamp(index, 0, HelpCardCount - 1);
+        if (helpPanel != null)
+        {
+            helpPanel.SetActive(true);
+        }
+        for (int i = 0; i < HelpCardCount; i++)
+        {
+            if (helpIllus != null && helpIllus[i] != null)
+            {
+                helpIllus[i].SetActive(i == helpCard);
+            }
+            if (helpDots != null && helpDots[i] != null)
+            {
+                bool active = i == helpCard;
+                helpDots[i].rectTransform.sizeDelta = active ? new Vector2(52f, 18f) : new Vector2(18f, 18f);
+                helpDots[i].color = active ? new Color(1f, 0.52f, 0.68f, 1f) : new Color(0.88f, 0.80f, 0.85f, 1f);
+            }
+        }
+        if (helpCounter != null)
+        {
+            helpCounter.text = (helpCard + 1) + " / " + HelpCardCount;
+        }
+        if (helpHeadline != null)
+        {
+            helpHeadline.text = HelpHeadlines[helpCard];
+        }
+        if (helpBody != null)
+        {
+            helpBody.text = HelpBodies[helpCard];
+        }
+        if (helpTip != null)
+        {
+            if (helpCard == 0)
+            {
+                helpTip.text = SettingsStore.SwipeJumpOn ? "지금 설정: 위로 스와이프 점프" : "지금 설정: 화면 톡 치기 점프";
+            }
+            else
+            {
+                helpTip.text = HelpTips[helpCard];
+            }
+        }
+        if (helpPrevButton != null)
+        {
+            helpPrevButton.interactable = helpCard > 0;
+        }
+        if (helpNextLabel != null)
+        {
+            helpNextLabel.text = helpCard == HelpCardCount - 1 ? "시작하기" : "다음";
+        }
+    }
+
+    public void EditorCaptureShowHelp(int index)
+    {
+        EnsureRefs();
+        if (settingsPanel != null)
+        {
+            settingsPanel.SetActive(false);
+        }
+        if (leaderboardPanel != null)
+        {
+            leaderboardPanel.SetActive(false);
+        }
+        ShowHelp(index);
     }
 
     // ------------------------------------------------------------------ editor capture helpers
@@ -789,6 +1101,10 @@ public class MenuController : MonoBehaviour
         if (leaderboardPanel != null)
         {
             leaderboardPanel.SetActive(false);
+        }
+        if (helpPanel != null)
+        {
+            helpPanel.SetActive(false);
         }
         if (leaderboardStatusText != null)
         {

@@ -48,6 +48,7 @@ public class GameManager : MonoBehaviour
     [SerializeField] private PlayerController playerController;
     [SerializeField] private ObstacleSpawner obstacleSpawner;
     [SerializeField] private SoundFx soundFx;
+    [SerializeField] private StageThemeController stageTheme;
     [SerializeField] private ParticleSystem coinSparkleFx;
     [SerializeField] private Renderer feverAuraRenderer;
 
@@ -108,6 +109,7 @@ public class GameManager : MonoBehaviour
     private MaterialPropertyBlock auraBlock;
     private Vector3 auraBaseScale = Vector3.one;
     private bool auraBaseCached;
+    private MenuController menuController;
 
     private void Awake()
     {
@@ -208,6 +210,11 @@ public class GameManager : MonoBehaviour
             if (newScore != CurrentScore)
             {
                 CurrentScore = newScore;
+                // v1.1.2 #9: switch the stage theme every 10,000 points.
+                if (stageTheme != null)
+                {
+                    stageTheme.ReportScore(CurrentScore);
+                }
             }
             RefreshHud(false);
         }
@@ -248,6 +255,16 @@ public class GameManager : MonoBehaviour
         FeverActive = false;
         FeverTimeLeft = 0f;
 
+        // v1.1.2: a new run clears the one-submission-per-run lock.
+        if (menuController == null)
+        {
+            menuController = FindObjectOfType<MenuController>();
+        }
+        if (menuController != null)
+        {
+            menuController.ResetSubmitForNewRun();
+        }
+
         SetState(GameState.Playing);
         if (playerController != null)
         {
@@ -287,6 +304,8 @@ public class GameManager : MonoBehaviour
         if (soundFx != null)
         {
             soundFx.PlayButton();
+            // v1.1.2 #11: resuming from pause re-checks silent mode / headset and restarts BGM immediately.
+            soundFx.RefreshAudioNow();
         }
         VibrationHelper.Tap();
         Time.timeScale = 1f;
@@ -513,7 +532,7 @@ public class GameManager : MonoBehaviour
             feverAuraRenderer.transform.localScale = auraBaseScale * 0.85f;
             return;
         }
-        float alpha = FeverActive ? 0.60f : Mathf.Lerp(0.10f, 0.42f, gauge01);
+        float alpha = FeverActive ? 0.75f : Mathf.Lerp(0.18f, 0.55f, gauge01);
         if (auraBlock == null)
         {
             auraBlock = new MaterialPropertyBlock();
@@ -545,8 +564,9 @@ public class GameManager : MonoBehaviour
         }
         if (hudScores != null)
         {
-            // Hide the top score card on GameOver so the result card is the only score shown.
-            hudScores.SetActive(CurrentState != GameState.GameOver);
+            // v1.1.2 #1/#6: coin, hearts, fever and score card are only shown while Playing/Paused.
+            // Ready hides them (no crowding with 설정/순위) and GameOver hides them (no fever % over the title).
+            hudScores.SetActive(CurrentState == GameState.Playing || CurrentState == GameState.Paused);
         }
         if (jumpHint != null)
         {

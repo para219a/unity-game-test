@@ -24,6 +24,9 @@ public class SoundFx : MonoBehaviour
 
     private float deviceScale = 1f;
     private float deviceCheckTimer;
+    private int lastRinger = 2;
+    private bool lastHeadset;
+    private string lastAudioLogLine = "";
 
     private void Awake()
     {
@@ -71,11 +74,9 @@ public class SoundFx : MonoBehaviour
 
     private void Start()
     {
-        if (bgmSource != null && bgmSource.clip != null && !bgmSource.isPlaying)
-        {
-            bgmSource.Play();
-        }
+        EnsureBgmPlaying();
         ApplyVolumes();
+        LogAudioStateIfChanged();
     }
 
     private void Update()
@@ -85,8 +86,63 @@ public class SoundFx : MonoBehaviour
         {
             deviceCheckTimer = 1f;
             RefreshDeviceAudioMode();
+            // v1.1.2 #11: if the OS/another app stopped BGM while the ringer/notification bar changed,
+            // restart it on the next tick instead of leaving the game silent until relaunch.
+            EnsureBgmPlaying();
+            LogAudioStateIfChanged();
         }
         ApplyVolumes();
+    }
+
+    // v1.1.2 #11: phone notification-bar silent-mode off / returning from background restores audio.
+    private void OnApplicationPause(bool paused)
+    {
+        if (!paused)
+        {
+            RefreshAudioNow();
+        }
+    }
+
+    private void OnApplicationFocus(bool focus)
+    {
+        if (focus)
+        {
+            RefreshAudioNow();
+        }
+    }
+
+    /// <summary>Starts the BGM loop again whenever it has been stopped (audio focus loss, ringer change, etc.).</summary>
+    public void EnsureBgmPlaying()
+    {
+        if (bgmSource != null && bgmSource.clip != null && !bgmSource.isPlaying)
+        {
+            bgmSource.Play();
+        }
+    }
+
+    /// <summary>Immediately re-reads the device ringer/headset state, applies volumes and restarts BGM if needed.
+    /// Called on app resume/focus, the pause-menu resume button and the BGM/SFX setting toggles (v1.1.2 #11).</summary>
+    public void RefreshAudioNow()
+    {
+        RefreshDeviceAudioMode();
+        ApplyVolumes();
+        EnsureBgmPlaying();
+        LogAudioStateIfChanged();
+    }
+
+    /// <summary>One-line diagnostic whenever the ringer/headset/device scale/BGM playing state changes.</summary>
+    private void LogAudioStateIfChanged()
+    {
+        if (bgmSource == null)
+        {
+            return;
+        }
+        string line = $"[SoundFx] ringer={lastRinger} headset={lastHeadset} scale={deviceScale:F2} bgmOn={SettingsStore.BgmOn} bgmPlaying={bgmSource.isPlaying} vol={bgmSource.volume:F2}";
+        if (line != lastAudioLogLine)
+        {
+            lastAudioLogLine = line;
+            Debug.Log(line);
+        }
     }
 
     /// <summary>Applies the BGM toggle/volume (SFX volume is applied per PlayOneShot).</summary>
@@ -247,6 +303,8 @@ public class SoundFx : MonoBehaviour
     {
         if (Application.platform != RuntimePlatform.Android)
         {
+            lastRinger = 2;
+            lastHeadset = false;
             deviceScale = 1f;
             return;
         }
@@ -258,6 +316,8 @@ public class SoundFx : MonoBehaviour
             {
                 if (audio == null)
                 {
+                    lastRinger = 2;
+                    lastHeadset = false;
                     deviceScale = 1f;
                     return;
                 }
@@ -271,6 +331,8 @@ public class SoundFx : MonoBehaviour
                 {
                     headset = false;
                 }
+                lastRinger = ringer;
+                lastHeadset = headset;
                 if (headset)
                 {
                     deviceScale = 1f;

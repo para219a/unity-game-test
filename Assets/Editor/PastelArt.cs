@@ -779,7 +779,7 @@ namespace NeonRunner.Editor
                     float dx = x - 127.5f;
                     float dy = y - 127.5f;
                     float r = Mathf.Sqrt(dx * dx + dy * dy) / 127.5f;
-                    float inner = 0.50f;
+                    float inner = 0.30f;
                     float outer = 0.98f;
                     if (r <= inner || r >= outer)
                     {
@@ -796,6 +796,348 @@ namespace NeonRunner.Editor
                 }
             }
             Texture2D texture = NewTexture(size, size, new Color32(0, 0, 0, 0));
+            Finish(texture, px);
+            return texture;
+        }
+
+        // ---------------------------------------------------------------- v1.1.2 help illustrations (#8)
+
+        private static void FillRect(Color32[] px, int w, int h, float x0, float y0, float x1, float y1, Color32 color, float alpha)
+        {
+            int ix0 = Mathf.FloorToInt(x0);
+            int ix1 = Mathf.CeilToInt(x1);
+            int iy0 = Mathf.FloorToInt(y0);
+            int iy1 = Mathf.CeilToInt(y1);
+            for (int y = iy0; y <= iy1; y++)
+            {
+                for (int x = ix0; x <= ix1; x++)
+                {
+                    if (x + 0.5f < x0 || x + 0.5f > x1 || y + 0.5f < y0 || y + 0.5f > y1)
+                    {
+                        continue;
+                    }
+                    SetPx(px, w, h, x, y, color, alpha);
+                }
+            }
+        }
+
+        private static void FillRounded(Color32[] px, int w, int h, float cx, float cy, float halfW, float halfH, float radius, Color32 color, float alpha)
+        {
+            int x0 = Mathf.FloorToInt(cx - halfW - 2f);
+            int x1 = Mathf.CeilToInt(cx + halfW + 2f);
+            int y0 = Mathf.FloorToInt(cy - halfH - 2f);
+            int y1 = Mathf.CeilToInt(cy + halfH + 2f);
+            for (int y = y0; y <= y1; y++)
+            {
+                for (int x = x0; x <= x1; x++)
+                {
+                    float sdf = RoundedSdf(x + 0.5f, y + 0.5f, cx, cy, halfW, halfH, radius);
+                    float a = Mathf.Clamp01(0.5f - sdf);
+                    if (a > 0f)
+                    {
+                        SetPx(px, w, h, x, y, color, a * alpha);
+                    }
+                }
+            }
+        }
+
+        private static void FillTriangle(Color32[] px, int w, int h, Vector2 a, Vector2 b, Vector2 c, Color32 color, float alpha)
+        {
+            float minX = Mathf.Min(a.x, Mathf.Min(b.x, c.x));
+            float maxX = Mathf.Max(a.x, Mathf.Max(b.x, c.x));
+            float minY = Mathf.Min(a.y, Mathf.Min(b.y, c.y));
+            float maxY = Mathf.Max(a.y, Mathf.Max(b.y, c.y));
+            for (int y = Mathf.FloorToInt(minY); y <= Mathf.CeilToInt(maxY); y++)
+            {
+                for (int x = Mathf.FloorToInt(minX); x <= Mathf.CeilToInt(maxX); x++)
+                {
+                    if (PointInTriangle(x + 0.5f, y + 0.5f, a, b, c))
+                    {
+                        SetPx(px, w, h, x, y, color, alpha);
+                    }
+                }
+            }
+        }
+
+        private static void FillRing(Color32[] px, int w, int h, float cx, float cy, float rx, float ry, float thick, Color32 color, float alpha)
+        {
+            int x0 = Mathf.FloorToInt(cx - rx - thick - 2f);
+            int x1 = Mathf.CeilToInt(cx + rx + thick + 2f);
+            int y0 = Mathf.FloorToInt(cy - ry - thick - 2f);
+            int y1 = Mathf.CeilToInt(cy + ry + thick + 2f);
+            for (int y = y0; y <= y1; y++)
+            {
+                for (int x = x0; x <= x1; x++)
+                {
+                    float nx = (x + 0.5f - cx) / rx;
+                    float ny = (y + 0.5f - cy) / ry;
+                    float d = Mathf.Sqrt(nx * nx + ny * ny);
+                    float distPx = Mathf.Abs(d - 1f) * Mathf.Min(rx, ry);
+                    float a = Mathf.Clamp01(thick * 0.5f - distPx + 0.5f);
+                    if (a > 0f)
+                    {
+                        SetPx(px, w, h, x, y, color, a * alpha);
+                    }
+                }
+            }
+        }
+
+        private static void FillStar(Color32[] px, int w, int h, float cx, float cy, float outer, float inner, Color32 color, float alpha)
+        {
+            Vector2[] star = new Vector2[10];
+            for (int i = 0; i < 10; i++)
+            {
+                float angle = -Mathf.PI * 0.5f + i * Mathf.PI / 5f;
+                float radius = (i % 2 == 0) ? outer : inner;
+                star[i] = new Vector2(cx + Mathf.Cos(angle) * radius, cy + Mathf.Sin(angle) * radius);
+            }
+            int x0 = Mathf.FloorToInt(cx - outer - 2f);
+            int x1 = Mathf.CeilToInt(cx + outer + 2f);
+            int y0 = Mathf.FloorToInt(cy - outer - 2f);
+            int y1 = Mathf.CeilToInt(cy + outer + 2f);
+            for (int y = y0; y <= y1; y++)
+            {
+                for (int x = x0; x <= x1; x++)
+                {
+                    if (PointInPolygon(star, x + 0.5f, y + 0.5f))
+                    {
+                        SetPx(px, w, h, x, y, color, alpha);
+                    }
+                }
+            }
+        }
+
+        private static void FillHeart(Color32[] px, int w, int h, float cx, float cy, float scale, Color32 color, float alpha)
+        {
+            float sx = 44f * scale;
+            float sy = 42f * scale;
+            int x0 = Mathf.FloorToInt(cx - sx - 2f);
+            int x1 = Mathf.CeilToInt(cx + sx + 2f);
+            int y0 = Mathf.FloorToInt(cy - sy - 2f);
+            int y1 = Mathf.CeilToInt(cy + sy + 2f);
+            for (int y = y0; y <= y1; y++)
+            {
+                for (int x = x0; x <= x1; x++)
+                {
+                    float nx = (x + 0.5f - cx) / sx;
+                    float ny = ((y + 0.5f) - cy) / sy;
+                    float t = nx * nx + ny * ny - 1f;
+                    float f = t * t * t - nx * nx * ny * ny * ny;
+                    if (f <= 0f)
+                    {
+                        SetPx(px, w, h, x, y, color, alpha);
+                    }
+                }
+            }
+        }
+
+        /// <summary>620x360 help illustration 1: rabbit face + pink left/right arrows + orange up arrow.</summary>
+        public static Texture2D CreateHelpIllustration1()
+        {
+            const int w = 620;
+            const int h = 360;
+            Color32[] px = new Color32[w * h];
+            Color32 arrowPink = new Color32(255, 116, 168, 255);
+            Color32 arrowOrange = new Color32(255, 164, 64, 255);
+            Color32 outline = new Color32(255, 150, 186, 255);
+            Color32 fur = new Color32(255, 250, 252, 255);
+            Color32 earIn = new Color32(255, 186, 208, 255);
+            Color32 dark = new Color32(76, 52, 68, 255);
+            Color32 blush = new Color32(255, 172, 198, 255);
+            Color32 white = new Color32(255, 255, 255, 255);
+
+            // Left arrow (pointing left)
+            FillTriangle(px, w, h, new Vector2(40f, 186f), new Vector2(116f, 136f), new Vector2(116f, 236f), arrowPink, 1f);
+            FillRounded(px, w, h, 128f, 186f, 34f, 19f, 8f, arrowPink, 1f);
+            // Right arrow (pointing right)
+            FillTriangle(px, w, h, new Vector2(580f, 186f), new Vector2(504f, 136f), new Vector2(504f, 236f), arrowPink, 1f);
+            FillRounded(px, w, h, 492f, 186f, 34f, 19f, 8f, arrowPink, 1f);
+            // Up arrow (orange) — apex at the top (texture y grows upward)
+            FillTriangle(px, w, h, new Vector2(470f, 140f), new Vector2(432f, 76f), new Vector2(508f, 76f), arrowOrange, 1f);
+            FillRounded(px, w, h, 470f, 52f, 19f, 34f, 8f, arrowOrange, 1f);
+
+            // Rabbit ears
+            FillRounded(px, w, h, 258f, 242f, 20f, 58f, 20f, outline, 1f);
+            FillRounded(px, w, h, 322f, 242f, 20f, 58f, 20f, outline, 1f);
+            FillRounded(px, w, h, 258f, 242f, 16f, 54f, 16f, fur, 1f);
+            FillRounded(px, w, h, 322f, 242f, 16f, 54f, 16f, fur, 1f);
+            DrawEllipse(px, w, h, 258f, 242f, 8f, 34f, earIn, 1f);
+            DrawEllipse(px, w, h, 322f, 242f, 8f, 34f, earIn, 1f);
+            // Head
+            DrawEllipse(px, w, h, 290f, 148f, 88f, 78f, outline, 1f);
+            DrawEllipse(px, w, h, 290f, 148f, 82f, 72f, fur, 1f);
+            // Eyes
+            DrawEllipse(px, w, h, 258f, 154f, 9f, 12f, dark, 1f);
+            DrawEllipse(px, w, h, 322f, 154f, 9f, 12f, dark, 1f);
+            DrawEllipse(px, w, h, 255f, 158f, 3.4f, 4f, white, 0.95f);
+            DrawEllipse(px, w, h, 319f, 158f, 3.4f, 4f, white, 0.95f);
+            // Blush + nose + mouth
+            DrawEllipse(px, w, h, 234f, 180f, 15f, 9f, blush, 0.85f);
+            DrawEllipse(px, w, h, 346f, 180f, 15f, 9f, blush, 0.85f);
+            DrawEllipse(px, w, h, 290f, 172f, 7f, 5f, new Color32(255, 120, 160, 255), 1f);
+            DrawEllipse(px, w, h, 281f, 184f, 8f, 5f, dark, 0.75f);
+            DrawEllipse(px, w, h, 299f, 184f, 8f, 5f, dark, 0.75f);
+            DrawEllipse(px, w, h, 290f, 187f, 10f, 5f, fur, 1f);
+
+            Texture2D texture = NewTexture(w, h, new Color32(0, 0, 0, 0));
+            Finish(texture, px);
+            return texture;
+        }
+
+        /// <summary>620x360 help illustration 2: coin + 3 hearts above crate / blue cone / pink barricade.</summary>
+        public static Texture2D CreateHelpIllustration2()
+        {
+            const int w = 620;
+            const int h = 360;
+            Color32[] px = new Color32[w * h];
+
+            // Coin
+            Color32 rim = new Color32(230, 160, 0, 255);
+            Color32 hi = new Color32(255, 242, 170, 255);
+            Color32 lo = new Color32(255, 181, 40, 255);
+            DrawEllipse(px, w, h, 120f, 292f, 48f, 48f, rim, 1f);
+            DrawEllipse(px, w, h, 120f, 292f, 42f, 42f, lo, 1f);
+            DrawEllipse(px, w, h, 120f, 292f, 34f, 34f, hi, 1f);
+            FillStar(px, w, h, 120f, 292f, 26f, 11f, new Color32(255, 196, 48, 255), 1f);
+            // 3 hearts
+            Color32 heartPink = new Color32(255, 107, 157, 255);
+            FillHeart(px, w, h, 250f, 292f, 0.82f, heartPink, 1f);
+            FillHeart(px, w, h, 360f, 292f, 0.82f, heartPink, 1f);
+            FillHeart(px, w, h, 470f, 292f, 0.82f, heartPink, 1f);
+
+            // Crate (bottom-left)
+            Color32 crateBorder = new Color32(181, 124, 70, 255);
+            Color32 crateWood = new Color32(236, 189, 122, 255);
+            Color32 plank = new Color32(205, 152, 92, 255);
+            Color32 dark = new Color32(72, 48, 36, 255);
+            FillRounded(px, w, h, 148f, 104f, 66f, 66f, 16f, crateBorder, 1f);
+            FillRounded(px, w, h, 148f, 104f, 59f, 59f, 12f, crateWood, 1f);
+            FillRect(px, w, h, 143f, 46f, 153f, 162f, plank, 1f);
+            DrawEllipse(px, w, h, 122f, 114f, 8f, 11f, dark, 1f);
+            DrawEllipse(px, w, h, 174f, 114f, 8f, 11f, dark, 1f);
+            DrawEllipse(px, w, h, 148f, 90f, 8f, 5f, dark, 0.8f);
+            DrawEllipse(px, w, h, 148f, 93f, 9f, 5f, crateWood, 1f);
+            DrawEllipse(px, w, h, 108f, 98f, 12f, 7f, new Color32(255, 142, 170, 255), 0.8f);
+            DrawEllipse(px, w, h, 188f, 98f, 12f, 7f, new Color32(255, 142, 170, 255), 0.8f);
+
+            // Blue cone (bottom-center)
+            Color32 coneBlue = new Color32(86, 164, 255, 255);
+            Color32 coneDark = new Color32(52, 120, 214, 255);
+            Color32 white = new Color32(255, 255, 255, 255);
+            FillRounded(px, w, h, 310f, 44f, 54f, 12f, 8f, coneDark, 1f);
+            Vector2 top = new Vector2(310f, 168f);
+            Vector2 bl = new Vector2(270f, 52f);
+            Vector2 br = new Vector2(350f, 52f);
+            FillTriangle(px, w, h, top, bl, br, coneBlue, 1f);
+            for (int y = 84; y <= 104; y++)
+            {
+                for (int x = 262; x <= 358; x++)
+                {
+                    if (PointInTriangle(x + 0.5f, y + 0.5f, top, bl, br))
+                    {
+                        SetPx(px, w, h, x, y, white, 0.95f);
+                    }
+                }
+            }
+
+            // Pink barricade (bottom-right)
+            Color32 barPink = new Color32(255, 137, 180, 255);
+            Color32 barWhite = new Color32(255, 247, 251, 255);
+            Color32 barBorder = new Color32(229, 98, 146, 255);
+            Color32 leg = new Color32(96, 122, 168, 255);
+            FillRounded(px, w, h, 400f, 58f, 12f, 26f, 6f, leg, 1f);
+            FillRounded(px, w, h, 522f, 58f, 12f, 26f, 6f, leg, 1f);
+            FillRounded(px, w, h, 461f, 108f, 92f, 32f, 12f, barBorder, 1f);
+            for (int y = 76; y <= 140; y++)
+            {
+                for (int x = 369; x <= 553; x++)
+                {
+                    float sdf = RoundedSdf(x + 0.5f, y + 0.5f, 461f, 108f, 88f, 28f, 9f);
+                    if (sdf <= 0f)
+                    {
+                        int stripe = ((x + y) / 26) % 2;
+                        SetPx(px, w, h, x, y, stripe == 0 ? barPink : barWhite, 1f);
+                    }
+                }
+            }
+
+            Texture2D texture = NewTexture(w, h, new Color32(0, 0, 0, 0));
+            Finish(texture, px);
+            return texture;
+        }
+
+        /// <summary>620x360 help illustration 3: 6-segment rainbow fever ring with a yellow star in the middle.</summary>
+        public static Texture2D CreateHelpIllustration3()
+        {
+            const int w = 620;
+            const int h = 360;
+            Color32[] px = new Color32[w * h];
+            Color32[] segs = new Color32[]
+            {
+                new Color32(255, 117, 134, 255), new Color32(255, 172, 112, 255), new Color32(255, 226, 110, 255),
+                new Color32(152, 233, 162, 255), new Color32(126, 200, 255, 255), new Color32(196, 160, 255, 255)
+            };
+            float cx = 310f;
+            float cy = 180f;
+            float outer = 132f;
+            float inner = 68f;
+            for (int y = 0; y < h; y++)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    float dx = x + 0.5f - cx;
+                    float dy = y + 0.5f - cy;
+                    float r = Mathf.Sqrt(dx * dx + dy * dy);
+                    if (r > outer + 1f || r < inner - 1f)
+                    {
+                        continue;
+                    }
+                    float a = Mathf.Clamp01(outer - r) * Mathf.Clamp01(r - inner);
+                    if (a <= 0f)
+                    {
+                        continue;
+                    }
+                    float angle = Mathf.Atan2(dy, dx) / (2f * Mathf.PI) + 0.5f;
+                    int seg = Mathf.Clamp(Mathf.FloorToInt(angle * 6f), 0, 5);
+                    SetPx(px, w, h, x, y, segs[seg], a);
+                }
+            }
+            DrawEllipse(px, w, h, cx, cy, 58f, 58f, new Color32(255, 255, 255, 255), 1f);
+            FillStar(px, w, h, cx, cy, 38f, 16f, new Color32(255, 206, 64, 255), 1f);
+
+            Texture2D texture = NewTexture(w, h, new Color32(0, 0, 0, 0));
+            Finish(texture, px);
+            return texture;
+        }
+
+        /// <summary>620x360 help illustration 4: gold trophy above a 2ND / 1ST / 3RD podium.</summary>
+        public static Texture2D CreateHelpIllustration4()
+        {
+            const int w = 620;
+            const int h = 360;
+            Color32[] px = new Color32[w * h];
+            Color32 gold = new Color32(255, 208, 86, 255);
+            Color32 goldDark = new Color32(230, 168, 44, 255);
+            Color32 silver = new Color32(198, 210, 228, 255);
+            Color32 bronze = new Color32(232, 168, 116, 255);
+
+            // Podium boxes
+            FillRounded(px, w, h, 162f, 78f, 54f, 48f, 10f, silver, 1f);
+            FillRounded(px, w, h, 280f, 104f, 58f, 74f, 10f, gold, 1f);
+            FillRounded(px, w, h, 398f, 66f, 54f, 36f, 10f, bronze, 1f);
+            FillRounded(px, w, h, 280f, 176f, 58f, 6f, 4f, goldDark, 0.55f);
+
+            // Trophy cup + handles + stem + base
+            FillRing(px, w, h, 228f, 266f, 22f, 26f, 8f, gold, 1f);
+            FillRing(px, w, h, 332f, 266f, 22f, 26f, 8f, gold, 1f);
+            FillRounded(px, w, h, 280f, 262f, 54f, 42f, 24f, gold, 1f);
+            FillRounded(px, w, h, 280f, 288f, 44f, 8f, 5f, goldDark, 0.6f);
+            FillRounded(px, w, h, 280f, 224f, 10f, 16f, 6f, goldDark, 1f);
+            FillRounded(px, w, h, 280f, 208f, 34f, 9f, 6f, gold, 1f);
+            FillRounded(px, w, h, 280f, 196f, 44f, 8f, 6f, goldDark, 1f);
+            FillStar(px, w, h, 280f, 264f, 20f, 9f, new Color32(255, 248, 210, 255), 0.95f);
+
+            Texture2D texture = NewTexture(w, h, new Color32(0, 0, 0, 0));
             Finish(texture, px);
             return texture;
         }
